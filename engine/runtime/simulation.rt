@@ -1,0 +1,107 @@
+// All distances in metres. Gameplay runs at a fixed 120 Hz, independent of presentation.
+#[derive(Clone, Copy)]
+pub struct Controls { steer: f64, gas: bool, brake: bool, boost: bool }
+
+#[derive(Clone, Copy)]
+pub struct Race {
+    travel: f64, speed: f64, lane: f64, side: f64, roll: f64,
+    charge: f64, clock: i32, gates: i32, strikes: i32, impact: f64, jet: bool,
+}
+
+fn ready() -> Race {
+    return Race { travel: 0.0, speed: 0.0, lane: 0.0, side: 0.0, roll: 0.0,
+        charge: 1.0, clock: 0, gates: 0, strikes: 0, impact: 0.0, jet: false };
+}
+
+fn absf(x: f64) -> f64 {
+    if x < 0.0 { return -x; }
+    return x;
+}
+
+fn wave(x: f64) -> f64 {
+    unsafe { return sin(x); }
+}
+
+fn cosine(x: f64) -> f64 {
+    unsafe { return cos(x); }
+}
+
+fn root(x: f64) -> f64 {
+    unsafe { return sqrt(x); }
+}
+
+fn track(d: f64) -> f64 {
+    return 23.0*wave(d*0.020) + 32.0*wave(d*0.011 + 0.8);
+}
+
+fn slope(d: f64) -> f64 {
+    return 0.46*cosine(d*0.020) + 0.352*cosine(d*0.011 + 0.8);
+}
+
+fn obstacle(id: i32) -> f64 {
+    if id % 3 == 0 { return -3.6; }
+    if id % 3 == 1 { return 3.6; }
+    return 0.0;
+}
+
+fn pad(id: i32) -> f64 {
+    if id % 2 == 0 { return 2.8; }
+    return -2.8;
+}
+
+fn step_race(r: *mut Race, input: Controls) {
+    unsafe {
+        if (*r).gates >= 8 { return; }
+        let dt = 1.0 / 120.0;
+        (*r).clock += 1;
+        (*r).impact = limit((*r).impact-dt*2.3,0.0,1.0);
+        (*r).jet = input.boost && (*r).charge > 0.0 && !input.brake;
+        let mut force = -4.0;
+        if input.gas { force = 31.0; }
+        if (*r).jet {
+            force += 49.0;
+            (*r).charge = limit((*r).charge - dt*0.29,0.0,1.0);
+        } else {
+            if !input.boost { (*r).charge = limit((*r).charge + dt*0.045,0.0,1.0); }
+        }
+        if input.brake { force = -47.0; }
+        let speed = (*r).speed;
+        (*r).speed = limit(speed + (force - speed*speed*0.0058)*dt, 0.0, 115.0);
+        let old = (*r).travel;
+        let drift = (slope(old + 1.0) - slope(old))*speed*speed;
+        (*r).side += (input.steer * 59.0 - drift*0.55 - (*r).side*5.0)*dt;
+        (*r).lane += (*r).side*dt;
+        (*r).roll += (limit(-(*r).side*0.04,-0.40,0.40)-(*r).roll)*dt*9.0;
+        if absf((*r).lane) > 5.55 {
+            (*r).lane = limit((*r).lane,-5.55,5.55);
+            if absf((*r).side) > 1.6 {
+                (*r).speed *= 0.80;
+                (*r).impact = 1.0;
+                (*r).strikes += 1;
+            }
+            (*r).side *= -0.36;
+        }
+        (*r).travel += (*r).speed*dt;
+        // Test crossings over the whole swept interval, never just the endpoint.
+        let sector = (old/120.0) as i32;
+        let z = (sector as f64)*120.0;
+        if old < z+66.0 && (*r).travel >= z+66.0 && absf((*r).lane-obstacle(sector)) < 1.85 {
+            (*r).speed *= 0.48;
+            (*r).impact = 1.0;
+            (*r).strikes += 1;
+        }
+        if old < z+27.0 && (*r).travel >= z+27.0 && absf((*r).lane-pad(sector)) < 1.55 {
+            (*r).charge = limit((*r).charge+0.4,0.0,1.0);
+            (*r).speed = limit((*r).speed+12.0,0.0,115.0);
+        }
+        (*r).gates = ((*r).travel/240.0) as i32;
+        if (*r).gates >= 8 { (*r).travel = 1920.0; (*r).jet = false; }
+    }
+}
+
+fn controls() -> Controls {
+    let left = pressed(65) || pressed(37);
+    let right = pressed(68) || pressed(39);
+    return Controls { steer: (right as i32) as f64 - ((left as i32) as f64),
+        gas: pressed(87) || pressed(38), brake: pressed(83) || pressed(40), boost: pressed(32) };
+}

@@ -1,0 +1,78 @@
+// Continuous deterministic noise keeps the distant skyline stable as the camera turns.
+fn noise(seed: i32) -> f64 {
+    let mut n = seed as u32;
+    n = (n ^ (n >> 15)) * 2246822519;
+    n = (n ^ (n >> 13)) * 3266489917;
+    return ((n ^ (n >> 16)) & 65535) as f64 / 65535.0;
+}
+
+fn whole(x: f64) -> i32 {
+    unsafe { return floor(x) as i32; }
+}
+
+fn ridge(x: f64) -> f64 {
+    let n = whole(x);
+    return mix(noise(n),noise(n+1),x - (n as f64));
+}
+
+fn ridge_layer(s: Surface, offset: f64, base: i32, amp: f64, seed: i32, rgb: u32, fade: u32) {
+    let mut x: i32 = 0;
+    let mut last: i32 = base;
+    while x < s.w {
+        let p = (x as f64) + offset + (seed as f64)*901.0;
+        let height = ridge(p*0.010)*0.65 + ridge(p*0.032)*0.27 + ridge(p*0.125)*0.08;
+        let h = base - (amp*height) as i32;
+        rect(s,x,h,1,base + 70 - h,rgb);
+        if h < last {
+            rect(s,x,h,1,lesser(20,(last-h)*5),fade);
+        }
+        last = h;
+        x += 1;
+    }
+}
+
+fn sunset(s: Surface, cam: Camera) {
+    let horizon = (cam.cy + cam.lens * cam.forward.y / cam.up.y) as i32;
+    let offset = cam.forward.x * 680.0;
+    let sun = 819 - (offset*0.66) as i32;
+    let cy = horizon-89;
+    let mut y: i32 = 0;
+    while y < s.h {
+        let t = (y as f64)/(horizon as f64);
+        let mut rgb = tint(0x332e62,0xdb5266,t*1.63);
+        if t > 0.61 { rgb = tint(0xdb5266,0xffbf77,(t-0.61)*2.55); }
+        if y > horizon { rgb = tint(0xffb17c,0x472745,(y-horizon) as f64 / 240.0); }
+        rect(s,0,y,s.w,1,rgb);
+        y += 1;
+    }
+    glow(s,sun,cy,475,0xff914d,0.61);
+    glow(s,sun,cy,220,0xffce72,0.83);
+    y = -73;
+    while y <= 73 {
+        let width = root((5329-y*y) as f64) as i32;
+        let color = tint(0xfff9dd,0xffdb85,((y+24) as f64)/97.0);
+        rect(s,sun-width,cy+y,2*width+1,1,color);
+        y += 1;
+    }
+    let mut i: i32 = 1;
+    while i <= 62 {
+        let x = ((noise(i*97)*1750.0-220.0) - offset*0.38) as i32;
+        let alt = (noise(i*87)*188.0) as i32;
+        let length = (noise(i*67)*115.0) as i32;
+        let light = tint(0xffae70,0xd46174,(alt as f64)*0.006);
+        if x + length < sun - 77 || x > sun + 77 || alt < 27 {
+            rect(s,x,horizon-alt,length,1,light);
+            if i % 5 == 0 { rect(s,x-18,horizon-alt+3,length/2,2,light); }
+        }
+        i += 1;
+    }
+    ridge_layer(s,offset*0.65,horizon+10,91.0,17,0xec8368,0xffb374);
+    ridge_layer(s,offset*0.84,horizon+43,120.0,23,0xc55759,0xd9655d);
+    ridge_layer(s,offset,horizon+87,139.0,39,0x9b414e,0xb64b4c);
+    y = horizon + 90;
+    while y < s.h {
+        let t = ((y-horizon-90) as f64)/200.0;
+        rect(s,0,y,s.w,1,tint(0x9b414e,0x351e39,t));
+        y += 1;
+    }
+}

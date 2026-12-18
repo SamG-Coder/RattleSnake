@@ -1,0 +1,80 @@
+fn banner(s: Surface, x: i32, y: i32, w: i32, h: i32, rgb: u32) {
+    let mut j: i32 = 0;
+    while j < h {
+        rect(s,x+(h-j)/4,y+j,w,1,rgb);
+        j += 1;
+    }
+}
+
+fn stopwatch(s: Surface, clock: i32, x: i32, y: i32) {
+    let cs = clock*5/6;
+    digits(s,cs/6000,2,x,y,3,0xfff4e1);
+    letter(s,58,x+33,y,3,0xfff4e1);
+    digits(s,(cs/100)%60,2,x+48,y,3,0xfff4e1);
+    letter(s,46,x+80,y,3,0xffa158);
+    digits(s,cs%100,2,x+98,y,3,0xffa158);
+}
+
+fn hud(s: Surface, r: Race, state: i32) {
+    let ink: u32 = 0x15172c;
+    let white: u32 = 0xfff6e4;
+    let cyan: u32 = 0x55f7fb;
+    let gold: u32 = 0xff9b4f;
+    banner(s,30,28,153,43,ink);
+    banner(s,30,28,6,43,cyan);
+    caption(s,b"GATE\0".as_ptr(),53,43,2,cyan);
+    digits(s,r.gates,2,112,43,2,white);
+    letter(s,47,139,43,2,0x9e9bb1);
+    digits(s,8,2,155,43,2,white);
+
+    banner(s,1082,28,157,43,ink);
+    stopwatch(s,r.clock,1100,39);
+    rect(s,437,47,406,6,ink);
+    rect(s,437,48,(406.0*r.travel/1920.0) as i32,4,cyan);
+    let mut i: i32 = 0;
+    while i <= 8 {
+        let mut color = white;
+        if i <= r.gates { color = cyan; }
+        let x = 437 + 406*i/8;
+        rect(s,x-4,41,8,18,ink);
+        rect(s,x-2,43,4,14,color);
+        i += 1;
+    }
+    banner(s,29,615,222,76,ink);
+    banner(s,29,615,7,76,gold);
+    digits(s,(r.speed*3.6) as i32,3,59,625,8,white);
+    caption(s,b"KM/H\0".as_ptr(),202,665,2,gold);
+    banner(s,988,621,243,70,ink);
+    caption(s,b"BOOST\0".as_ptr(),1016,635,2,white);
+    caption(s,b"SPACE\0".as_ptr(),1161,635,2,0xaea7ba);
+    i = 0;
+    while i < 14 {
+        let mut color: u32 = 0x3d3950;
+        if (i as f64) < 14.0*r.charge { color = cyan; }
+        if r.jet && (i as f64) < 14.0*r.charge { color = white; }
+        banner(s,1008+i*15,659,12,16,color);
+        i += 1;
+    }
+    if state == 0 {
+        banner(s,464,358,342,54,ink);
+        banner(s,464,358,8,54,gold);
+        caption(s,b"HOLD W TO LAUNCH\0".as_ptr(),502,374,3,white);
+        banner(s,439,415,394,31,ink);
+        caption(s,b"A/D STEER    S BRAKE    P PAUSE\0".as_ptr(),460,424,2,cyan);
+    }
+    if state == 2 || state == 3 {
+        banner(s,437,296,389,95,ink);
+        if state == 2 {
+            caption(s,b"PAUSED\0".as_ptr(),571,315,4,white);
+            caption(s,b"P RESUME    R RESTART\0".as_ptr(),516,360,2,cyan);
+        } else {
+            caption(s,b"FINISH\0".as_ptr(),571,314,4,white);
+            caption(s,b"R TO RACE AGAIN\0".as_ptr(),553,360,2,gold);
+        }
+    }
+    if r.impact > 0.0 {
+        let band = (r.impact*11.0) as i32;
+        rect(s,0,0,band,s.h,0xff4d26);
+        rect(s,s.w-band,0,band,s.h,0xff4d26);
+    }
+}

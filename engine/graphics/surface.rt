@@ -1,0 +1,108 @@
+// Color is 0x00RRGGBB. Depth is reciprocal view-space Z, zero at infinity.
+#[derive(Clone, Copy)]
+pub struct Surface {
+    pixels: *mut u32, depth: *mut f32, w: i32, h: i32,
+}
+
+pub fn surface(w: i32, h: i32) -> Surface {
+    let mut s = Surface { pixels: 0 as *mut u32, depth: 0 as *mut f32, w: 0, h: 0 };
+    if w < 1 || h < 1 || w > 8192 || h > 8192 { return s; }
+    unsafe {
+        let n = (w * h) as usize;
+        let p = HeapAlloc(GetProcessHeap(), 8, n * 8);
+        if (p as usize) == 0 { return s; }
+        s.w = w;
+        s.h = h;
+        s.pixels = p as *mut u32;
+        s.depth = p.add(n * 4) as *mut f32;
+    }
+    return s;
+}
+
+pub fn release(s: *mut Surface) {
+    unsafe {
+        if (*s).w != 0 {
+            HeapFree(GetProcessHeap(), 0, (*s).pixels as *mut u8);
+            (*s).w = 0;
+            (*s).h = 0;
+            (*s).pixels = 0 as *mut u32;
+            (*s).depth = 0 as *mut f32;
+        }
+    }
+}
+
+fn lesser(a: i32, b: i32) -> i32 {
+    if a < b { return a; }
+    return b;
+}
+
+fn greater(a: i32, b: i32) -> i32 {
+    if a > b { return a; }
+    return b;
+}
+
+fn limit(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { return lo; }
+    if x > hi { return hi; }
+    return x;
+}
+
+fn mix(a: f64, b: f64, t: f64) -> f64 {
+    return a + (b - a) * t;
+}
+
+pub fn tint(a: u32, b: u32, t: f64) -> u32 {
+    let f = (limit(t, 0.0, 1.0) * 256.0) as u32;
+    let g: u32 = 256 - f;
+    let rb = (a & 0xff00ff) * g + (b & 0xff00ff) * f;
+    let green = (a & 0xff00) * g + (b & 0xff00) * f;
+    return ((rb >> 8) & 0xff00ff) | ((green >> 8) & 0xff00);
+}
+
+pub fn clear(s: Surface, rgb: u32) {
+    let mut i: usize = 0;
+    unsafe {
+        while i < ((s.w * s.h) as usize) {
+            *s.pixels.add(i) = rgb;
+            *s.depth.add(i) = 0.0;
+            i += 1;
+        }
+    }
+}
+
+pub fn rect(s: Surface, x: i32, y: i32, width: i32, height: i32, rgb: u32) {
+    let mut j = greater(y, 0);
+    let right = lesser(s.w, x + width);
+    let bottom = lesser(s.h, y + height);
+    while j < bottom {
+        let mut i = greater(x, 0);
+        unsafe {
+            while i < right {
+                *s.pixels.add((j * s.w + i) as usize) = rgb;
+                i += 1;
+            }
+        }
+        j += 1;
+    }
+}
+
+pub fn glow(s: Surface, cx: i32, cy: i32, radius: i32, rgb: u32, power: f64) {
+    if radius < 1 || radius > 8192 { return; }
+    let r2 = (radius * radius) as f64;
+    let mut y = greater(0, cy - radius);
+    while y < lesser(s.h, cy + radius) {
+        let mut x = greater(0, cx - radius);
+        while x < lesser(s.w, cx + radius) {
+            let d = ((x - cx) * (x - cx) + (y - cy) * (y - cy)) as f64;
+            if d < r2 {
+                let a = 1.0 - d / r2;
+                unsafe {
+                    let p = s.pixels.add((y * s.w + x) as usize);
+                    *p = tint(*p, rgb, a * a * a * power);
+                }
+            }
+            x += 1;
+        }
+        y += 1;
+    }
+}

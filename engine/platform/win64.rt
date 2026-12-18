@@ -1,0 +1,87 @@
+// Native x64 imports. Only system DLLs participate in presentation and input.
+// Win32 handles are one machine word. No C or Rust host provides the game loop.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Rect {
+    left: i32, top: i32, right: i32, bottom: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Event {
+    window: usize, kind: u32, wp: usize, lp: isize,
+    time: u32, x: i32, y: i32, reserved: u32,
+}
+
+// A negative height makes a top-down, uncompressed, 32-bit DIB.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Bitmap {
+    bytes: u32, width: i32, height: i32, planes: u16, bits: u16,
+    compression: u32, size: u32, rx: i32, ry: i32, used: u32, important: u32,
+}
+
+unsafe extern "C" {
+    fn CreateWindowExA(ex: u32, class_name: *const u8, title: *const u8, style: u32,
+        x: i32, y: i32, w: i32, h: i32, parent: usize, menu: usize, instance: usize, arg: usize) -> usize;
+    fn ShowWindow(hwnd: usize, command: i32) -> i32;
+    fn IsWindow(hwnd: usize) -> i32;
+    fn DestroyWindow(hwnd: usize) -> i32;
+    fn PeekMessageA(event: *mut Event, hwnd: usize, lo: u32, hi: u32, remove: u32) -> i32;
+    fn DispatchMessageA(event: *const Event) -> isize;
+    fn TranslateMessage(event: *const Event) -> i32;
+    fn GetClientRect(hwnd: usize, area: *mut Rect) -> i32;
+    fn GetDC(hwnd: usize) -> usize;
+    fn ReleaseDC(hwnd: usize, dc: usize) -> i32;
+    fn StretchDIBits(dc: usize, x: i32, y: i32, w: i32, h: i32,
+        sx: i32, sy: i32, sw: i32, sh: i32, pixels: *const u32, info: *const Bitmap,
+        usage: u32, operation: u32) -> i32;
+    fn PatBlt(dc: usize, x: i32, y: i32, w: i32, h: i32, op: u32) -> i32;
+    fn GetAsyncKeyState(key: i32) -> i16;
+    fn GetForegroundWindow() -> usize;
+    fn GetSystemMetrics(index: i32) -> i32;
+    fn SetProcessDPIAware() -> i32;
+    fn QueryPerformanceCounter(value: *mut i64) -> i32;
+    fn QueryPerformanceFrequency(value: *mut i64) -> i32;
+    fn Sleep(ms: u32);
+    fn GetCommandLineA() -> *const u8;
+    fn GetProcessHeap() -> usize;
+    fn HeapAlloc(heap: usize, flags: u32, size: usize) -> *mut u8;
+    fn HeapFree(heap: usize, flags: u32, data: *mut u8) -> i32;
+    fn CreateFileA(name: *const u8, access: u32, sharing: u32, security: usize,
+        creation: u32, flags: u32, template: usize) -> isize;
+    fn WriteFile(file: isize, data: *const u8, bytes: u32, written: *mut u32, over: usize) -> i32;
+    fn CloseHandle(handle: isize) -> i32;
+    fn sin(x: f64) -> f64;
+    fn cos(x: f64) -> f64;
+    fn sqrt(x: f64) -> f64;
+    fn floor(x: f64) -> f64;
+}
+
+fn ticks() -> i64 {
+    let mut n: i64 = 0;
+    unsafe { QueryPerformanceCounter(&mut n); }
+    return n;
+}
+
+fn frequency() -> i64 {
+    let mut n: i64 = 0;
+    unsafe { QueryPerformanceFrequency(&mut n); }
+    return n;
+}
+
+fn pressed(key: i32) -> bool {
+    unsafe { return GetAsyncKeyState(key) < 0; }
+}
+
+fn pump(hwnd: usize) -> bool {
+    let mut e = Event { window: 0, kind: 0, wp: 0, lp: 0, time: 0, x: 0, y: 0, reserved: 0 };
+    unsafe {
+        while PeekMessageA(&mut e, 0, 0, 0, 1) != 0 {
+            if e.kind == 18 || e.kind == 16 { return false; }
+            TranslateMessage(&e);
+            DispatchMessageA(&e);
+        }
+        return IsWindow(hwnd) != 0;
+    }
+}

@@ -1,0 +1,79 @@
+// Each glyph stores seven rows of five pixels, least significant row first.
+fn glyph(code: u8) -> u64 {
+    if code == 48 { return 15621211694; }  // 0
+    if code == 49 { return 15170933124; }  // 1
+    if code == 50 { return 33840104510; }  // 2
+    if code == 51 { return 32247317566; }  // 3
+    if code == 52 { return 2247698626; }  // 4
+    if code == 53 { return 32247857695; }  // 5
+    if code == 54 { return 15621636622; }  // 6
+    if code == 55 { return 8866891839; }  // 7
+    if code == 56 { return 15621113390; }  // 8
+    if code == 57 { return 15067498030; }  // 9
+    if code == 65 { return 18842895918; }  // A
+    if code == 66 { return 32801506878; }  // B
+    if code == 67 { return 16660316687; }  // C
+    if code == 68 { return 32801080894; }  // D
+    if code == 69 { return 33840644639; }  // E
+    if code == 70 { return 17734517279; }  // F
+    if code == 71 { return 16695149071; }  // G
+    if code == 72 { return 18842895921; }  // H
+    if code == 73 { return 15170932878; }  // I
+    if code == 74 { return 13491046471; }  // J
+    if code == 75 { return 18879369809; }  // K
+    if code == 76 { return 33840185872; }  // L
+    if code == 77 { return 18842572657; }  // M
+    if code == 78 { return 18911782705; }  // N
+    if code == 79 { return 15621211694; }  // O
+    if code == 80 { return 17734518334; }  // P
+    if code == 81 { return 14585218606; }  // Q
+    if code == 82 { return 18879563326; }  // R
+    if code == 83 { return 32247333391; }  // S
+    if code == 84 { return 4433514655; }  // T
+    if code == 85 { return 15621211697; }  // U
+    if code == 86 { return 4648912433; }  // V
+    if code == 87 { return 19182306865; }  // W
+    if code == 88 { return 18834663985; }  // X
+    if code == 89 { return 4433521201; }  // Y
+    if code == 90 { return 33831389247; }  // Z
+    if code == 47 { return 17725261857; }  // /
+    if code == 58 { return 138416256; }  // :
+    if code == 46 { return 6643777536; }  // .
+    if code == 45 { return 1015808; }  // -
+    return 0;
+}
+
+fn letter(s: Surface, ch: u8, x: i32, y: i32, size: i32, rgb: u32) {
+    let bits = glyph(ch);
+    let mut row: i32 = 0;
+    while row < 7 {
+        let mut k: i32 = 0;
+        while k < 5 {
+            if ((bits >> (row*5 + 4-k)) & 1) != 0 {
+                rect(s,x+k*size,y+row*size,size,size,rgb);
+            }
+            k += 1;
+        }
+        row += 1;
+    }
+}
+
+pub fn caption(s: Surface, text: *const u8, x: i32, y: i32, size: i32, rgb: u32) {
+    let mut i: usize = 0;
+    unsafe {
+        while *text.add(i) != 0 {
+            letter(s,*text.add(i),x+(i as i32)*size*6,y,size,rgb);
+            i += 1;
+        }
+    }
+}
+
+pub fn digits(s: Surface, n: i32, count: i32, x: i32, y: i32, size: i32, rgb: u32) {
+    let mut val = n;
+    let mut k = count;
+    while k > 0 {
+        k -= 1;
+        letter(s,(48 + val%10) as u8,x+6*k*size,y,size,rgb);
+        val /= 10;
+    }
+}

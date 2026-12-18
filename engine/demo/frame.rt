@@ -1,0 +1,18 @@
+fn chase(s: Surface, r: Race) -> Camera {
+    let axis = unit(v(slope(r.travel),0.0,1.0));
+    let origin = path_point(r.travel,r.lane,0.0);
+    let eye = plus(plus(origin,scale(axis,-7.25)),v(r.impact*wave(r.travel*4.0)*0.09,3.74,0.0));
+    let aim = plus(plus(origin,scale(axis,12.0)),v(-r.lane*0.21,0.94,0.0));
+    let focal = (s.w as f64) * (0.647 - r.speed*0.00075);
+    return look_at(s,eye,aim,focal);
+}
+
+fn scene(s: Surface, image: Surface, r: Race, time: f64) {
+    let cam = chase(s,r);
+    clear(s,0x211d38);
+    sunset(s,cam);
+    canyon(s,cam,r.travel);
+    road(s,cam,r,image);
+    markers(s,cam,r.travel);
+    vehicle(s,cam,r,time);
+}

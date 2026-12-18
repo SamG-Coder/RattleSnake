@@ -1,0 +1,15 @@
+fn main() -> i32 {
+    let mut s = surface(1280,720);
+    let mut image = road_image();
+    if s.w == 0 || image.w == 0 { return 3; }
+    let mut status: i32 = 0;
+    let capture = option(b"--capture\0".as_ptr());
+    if capture || option(b"--bench\0".as_ptr()) {
+        status = replay(s,image,capture);
+    } else {
+        status = play(s,image,option(b"--window-test\0".as_ptr()));
+    }
+    release(&mut image);
+    release(&mut s);
+    return status;
+}

@@ -1,0 +1,25 @@
+// Advance a bounded number of fixed simulation steps after a long OS stall.
+// phase is measured in counter ticks multiplied by the tick rate.
+#[derive(Clone, Copy)]
+pub struct Clock { last: i64, frequency: i64, phase: i64 }
+
+fn new_clock() -> Clock {
+    return Clock { last: ticks(), frequency: frequency(), phase: 0 };
+}
+
+pub fn advance(timer: *mut Clock, now: i64) -> i32 {
+    unsafe {
+        let mut elapsed = now-(*timer).last;
+        (*timer).last = now;
+        if elapsed < 0 { elapsed = 0; }
+        if elapsed > (*timer).frequency/10 { elapsed = (*timer).frequency/10; }
+        (*timer).phase += 120*elapsed;
+        let count = (*timer).phase / (*timer).frequency;
+        (*timer).phase %= (*timer).frequency;
+        return count as i32;
+    }
+}
+
+fn elapsed_seconds(start: i64, end: i64, rate: i64) -> f64 {
+    return ((end-start) as f64)/(rate as f64);
+}

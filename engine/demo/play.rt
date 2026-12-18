@@ -1,0 +1,60 @@
+fn play(s: Surface, image: Surface, check_window: bool) -> i32 {
+    let window = open_window();
+    if window == 0 { return 20; }
+    let mut r = ready();
+    let mut state: i32 = 0;
+    let mut timer = new_clock();
+    let mut pause_held = false;
+    let mut reset_held = false;
+    let mut count: i32 = 0;
+    let mut status: i32 = 0;
+    unsafe {
+        if !check_window { ShowWindow(window,5); }
+        while pump(window) {
+            let start = ticks();
+            let steps = advance(&mut timer,start);
+            let focus = GetForegroundWindow() == window;
+            if !focus && !check_window {
+                if state == 1 { state = 2; }
+                Sleep(45);
+            }
+            if focus && !check_window {
+                if pressed(27) { break; }
+                let pause = pressed(80);
+                let reset = pressed(82);
+                if reset && !reset_held {
+                    r = ready();
+                    state = 0;
+                }
+                if pause && !pause_held {
+                    if state == 1 { state = 2; }
+                    else { if state == 2 { state = 1; } }
+                }
+                pause_held = pause;
+                reset_held = reset;
+                let input = controls();
+                if state == 0 && input.gas { state = 1; }
+                if state == 1 {
+                    let mut i: i32 = 0;
+                    while i < steps { step_race(&mut r,input); i += 1; }
+                    if r.gates == 8 { state = 3; }
+                }
+            }
+            if check_window {
+                step_race(&mut r,pilot(r));
+                count += 1;
+            }
+            scene(s,image,r,(r.clock as f64)/120.0);
+            hud(s,r,state);
+            if !present(window,s) { status = 21; break; }
+            if check_window && count == 16 { break; }
+            if state != 1 && !check_window { Sleep(25); }
+            if state == 1 && elapsed_seconds(start,ticks(),timer.frequency) < 0.006 {
+                Sleep(1);
+            }
+        }
+        DestroyWindow(window);
+    }
+    if check_window && count != 16 { return 22; }
+    return status;
+}

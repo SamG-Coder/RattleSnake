@@ -1,0 +1,73 @@
+// Clip the near plane in camera space, before perspective division.
+// Sort by depth so the three non-empty cases are contiguous.
+pub fn triangle(s: Surface, cam: Camera, va: Vertex, vb: Vertex, vc: Vertex, m: Paint) {
+    let mut a = vertex(view(cam,va.p), va.u, va.t);
+    let mut b = vertex(view(cam,vb.p), vb.u, vb.t);
+    let mut c = vertex(view(cam,vc.p), vc.u, vc.t);
+    if a.p.z > b.p.z { let tmp = a; a = b; b = tmp; }
+    if b.p.z > c.p.z { let tmp = b; b = c; c = tmp; }
+    if a.p.z > b.p.z { let tmp = a; a = b; b = tmp; }
+    if c.p.z < cam.near { return; }
+    let pc = project(cam,c);
+    if a.p.z >= cam.near {
+        raster(s, project(cam,a), project(cam,b), pc, m);
+        return;
+    }
+    let ac = project(cam, between(a,c,(cam.near - a.p.z)/(c.p.z - a.p.z)));
+    if b.p.z < cam.near {
+        let bc = project(cam, between(b,c,(cam.near - b.p.z)/(c.p.z - b.p.z)));
+        raster(s,ac,bc,pc,m);
+    } else {
+        let ab = project(cam, between(a,b,(cam.near - a.p.z)/(b.p.z - a.p.z)));
+        let pb = project(cam,b);
+        raster(s,ac,ab,pb,m);
+        raster(s,ac,pb,pc,m);
+    }
+}
+
+pub fn quad(s: Surface, cam: Camera, a: V3, b: V3, c: V3, d: V3, m: Paint) {
+    let q0 = vertex(a,0.0,0.0);
+    let q1 = vertex(b,1.0,0.0);
+    let q2 = vertex(c,1.0,1.0);
+    let q3 = vertex(d,0.0,1.0);
+    triangle(s,cam,q0,q1,q2,m);
+    triangle(s,cam,q0,q2,q3,m);
+}
+
+pub fn face(s: Surface, cam: Camera, a: V3, b: V3, c: V3, color: u32) {
+    triangle(s,cam,vertex(a,0.0,0.0),vertex(b,1.0,0.0),vertex(c,0.0,1.0),solid(color));
+}
+
+#[derive(Clone, Copy)]
+pub struct Transform { origin: V3, right: V3, up: V3, axis: V3 }
+
+pub fn transform(t: Transform, p: V3) -> V3 {
+    return plus(t.origin, plus(scale(t.right,p.x),plus(scale(t.up,p.y),scale(t.axis,p.z))));
+}
+
+fn placed(t: Transform, a: Vertex) -> Vertex {
+    return vertex(transform(t,a.p),a.u,a.t);
+}
+
+#[derive(Clone, Copy)]
+pub struct Mesh { points: *const Vertex, count: usize, indices: *const u32, length: usize }
+
+// The caller owns both buffers. Validate the entire index stream before drawing.
+pub unsafe fn indexed(s: Surface, cam: Camera, mesh: Mesh, t: Transform, mat: Paint) -> bool {
+    if mesh.length % 3 != 0 { return false; }
+    if (mesh.points as usize) == 0 || (mesh.indices as usize) == 0 { return false; }
+    let mut i: usize = 0;
+    while i < mesh.length {
+        if (*mesh.indices.add(i) as usize) >= mesh.count { return false; }
+        i += 1;
+    }
+    i = 0;
+    while i < mesh.length {
+        let a = *mesh.points.add(*mesh.indices.add(i) as usize);
+        let b = *mesh.points.add(*mesh.indices.add(i+1) as usize);
+        let c = *mesh.points.add(*mesh.indices.add(i+2) as usize);
+        triangle(s,cam,placed(t,a),placed(t,b),placed(t,c),mat);
+        i += 3;
+    }
+    return true;
+}

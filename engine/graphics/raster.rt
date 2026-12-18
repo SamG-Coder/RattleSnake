@@ -1,0 +1,120 @@
+// Before projection p is a position. Afterwards p.z contains 1/z,
+// and the corresponding attributes contain u/z and v/z.
+#[derive(Clone, Copy)]
+pub struct Vertex { p: V3, u: f64, t: f64 }
+
+#[derive(Clone, Copy)]
+pub struct Paint {
+    color: u32, texture: Surface, opacity: f64, write_depth: bool,
+}
+
+pub fn solid(rgb: u32) -> Paint {
+    let empty = Surface { pixels: 0 as *mut u32, depth: 0 as *mut f32, w: 0, h: 0 };
+    return Paint { color: rgb, texture: empty, opacity: 1.0, write_depth: true };
+}
+
+pub fn vertex(p: V3, u: f64, t: f64) -> Vertex {
+    return Vertex { p: p, u: u, t: t };
+}
+
+fn between(a: Vertex, b: Vertex, k: f64) -> Vertex {
+    let p = plus(a.p, scale(sub(b.p, a.p), k));
+    return vertex(p, mix(a.u,b.u,k), mix(a.t,b.t,k));
+}
+
+fn project(cam: Camera, a: Vertex) -> Vertex {
+    let p = screen(cam,a.p);
+    return vertex(p, a.u*p.z, a.t*p.z);
+}
+
+// Pixels are sampled at their centers. Left and top edges are inclusive.
+fn first_pixel(x: f64, bound: i32) -> i32 {
+    if x <= 0.5 { return 0; }
+    if x > (bound as f64) - 0.5 { return bound; }
+    let i = (x - 0.5) as i32;
+    if (i as f64) + 0.5 < x { return i + 1; }
+    return i;
+}
+
+fn texel(image: Surface, u: f64, t: f64) -> u32 {
+    let x = (limit(u, 0.0, 1.0) * ((image.w - 1) as f64) + 0.5) as i32;
+    let y = (limit(t, 0.0, 1.0) * ((image.h - 1) as f64) + 0.5) as i32;
+    unsafe { return *image.pixels.add((y*image.w+x) as usize); }
+}
+
+fn scanline(s: Surface, y: i32, a: Vertex, b: Vertex, material: Paint) {
+    let start = first_pixel(a.p.x, s.w);
+    let end = first_pixel(b.p.x, s.w);
+    if start >= end { return; }
+    let width = b.p.x - a.p.x;
+    let dz = (b.p.z - a.p.z) / width;
+    let du = (b.u - a.u) / width;
+    let dt = (b.t - a.t) / width;
+    let offset = (start as f64) + 0.5 - a.p.x;
+    let mut z = a.p.z + offset*dz;
+    let mut u = a.u + offset*du;
+    let mut t = a.t + offset*dt;
+    let mut i = (y*s.w + start) as usize;
+    let stop = (y*s.w + end) as usize;
+    unsafe {
+        if material.texture.w == 0 && material.opacity >= 1.0 && material.write_depth {
+            while i < stop {
+                if (z as f32) > *s.depth.add(i) {
+                    *s.depth.add(i) = z as f32;
+                    *s.pixels.add(i) = material.color;
+                }
+                z += dz;
+                i += 1;
+            }
+            return;
+        }
+        while i < stop {
+            if (z as f32) > *s.depth.add(i) {
+                let mut rgb = material.color;
+                if material.texture.w > 0 {
+                    rgb = texel(material.texture,u/z,t/z);
+                }
+                if material.opacity < 1.0 {
+                    rgb = tint(*s.pixels.add(i),rgb,material.opacity);
+                }
+                *s.pixels.add(i) = rgb;
+                if material.write_depth { *s.depth.add(i) = z as f32; }
+            }
+            z += dz;
+            u += du;
+            t += dt;
+            i += 1;
+        }
+    }
+}
+
+fn trapezoid(s: Surface, top: Vertex, bottom: Vertex, a: Vertex, b: Vertex, m: Paint) {
+    let mut y = first_pixel(a.p.y,s.h);
+    let last = first_pixel(b.p.y,s.h);
+    if y >= last { return; }
+    let r1 = 1.0 / (bottom.p.y - top.p.y);
+    let r2 = 1.0 / (b.p.y - a.p.y);
+    while y < last {
+        let row = (y as f64) + 0.5;
+        let l = between(top,bottom,(row - top.p.y)*r1);
+        let r = between(a,b,(row - a.p.y)*r2);
+        if l.p.x < r.p.x { scanline(s,y,l,r,m); }
+        else { scanline(s,y,r,l,m); }
+        y += 1;
+    }
+}
+
+fn raster(s: Surface, x: Vertex, y: Vertex, z: Vertex, m: Paint) {
+    let mut a = x;
+    let mut b = y;
+    let mut c = z;
+    if a.p.y > b.p.y { let tmp = a; a = b; b = tmp; }
+    if b.p.y > c.p.y { let tmp = b; b = c; c = tmp; }
+    if a.p.y > b.p.y { let tmp = a; a = b; b = tmp; }
+    if a.p.y >= (s.h as f64) || c.p.y < 0.0 { return; }
+    if a.p.x < 0.0 && b.p.x < 0.0 && c.p.x < 0.0 { return; }
+    let w = s.w as f64;
+    if a.p.x >= w && b.p.x >= w && c.p.x >= w { return; }
+    trapezoid(s,a,c,a,b,m);
+    trapezoid(s,a,c,b,c,m);
+}
