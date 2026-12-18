@@ -10,7 +10,10 @@ fn open_window(title: *const u8,width: i32,height: i32) -> usize {
 }
 
 pub fn present(hwnd: usize, s: Surface) -> bool {
-    if hardware(s) { return finish_frame(s,false); }
+    if hardware(s) {
+        if !finish_frame(s,false) { return false; }
+        if capabilities(backend_of(s)).direct_present { return true; }
+    }
     let mut area = Rect { left: 0, top: 0, right: 0, bottom: 0 };
     unsafe {
         if GetClientRect(hwnd,&mut area) == 0 { return false; }

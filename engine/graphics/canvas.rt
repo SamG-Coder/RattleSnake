@@ -1,5 +1,3 @@
-fn hardware(s: Surface) -> bool { return (s.device as usize) != 0; }
-
 pub fn rect(s: Surface, x: i32, y: i32, width: i32, height: i32, rgb: u32) {
     if hardware(s) {
         device_rect(s.device,x,y,width,height,rgb);

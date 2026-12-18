@@ -113,6 +113,78 @@ fn test_window() -> i32 {
     return code;
 }
 
+// This file uses only the public interface. No native API calls or handles.
+fn test_gpu(s: Surface) -> i32 {
+    let supported = capabilities(backend_of(s));
+    if capabilities(metal_backend()).implemented || capabilities(directx12_backend()).implemented { return 60; }
+    let mut bad = shader_source(b"fn compute(i:u32,x:u32)->u32{return missing+1;}\0".as_ptr());
+    if bad.count != 0 { release_gpu(&mut bad); return 61; }
+    let mut kernel = shader_source(b"fn compute(i:u32,x:u32)->u32 { let y = x*3+i; return y^85; }\0".as_ptr());
+    if kernel.count == 0 { return 62; }
+    let values = allocate_bytes(257*4) as *mut u32;
+    let mut ok = (values as usize) != 0;
+    unsafe {
+        if ok {
+            let mut i: usize = 0;
+            while i < 257 { *values.add(i) = (i*i+7) as u32; i += 1; }
+            ok = !dispatch_u32(s,kernel,values,0) && !dispatch_u32(s,kernel,values,65536);
+            let ran = dispatch_u32(s,kernel,values,257);
+            ok = ok && ran == supported.compute;
+            i = 0;
+            while i < 257 {
+                let mut expected = (i*i+7) as u32;
+                if supported.compute { expected = (expected*3+(i as u32))^85; }
+                if *values.add(i) != expected { ok = false; }
+                i += 1;
+            }
+            free_bytes(values as *mut u8);
+        }
+    }
+    release_gpu(&mut kernel);
+    if !ok { return 63; }
+    let mut fp = shader_source(b"fn compute(i:f32,x:f32)->f32 { return sqrt(x)+i*0.5; }\0".as_ptr());
+    let fp_data = allocate_bytes(257*4) as *mut f32;
+    ok = fp.count != 0 && (fp_data as usize) != 0;
+    unsafe {
+        if (fp_data as usize) != 0 {
+            let mut j: usize = 0;
+            while j < 257 { *fp_data.add(j) = 16.0; j += 1; }
+            ok = ok && !dispatch_u32(s,fp,fp_data as *mut u32,257)
+                && dispatch_f32(s,fp,fp_data,257) == supported.compute;
+            j = 0;
+            while j < 257 && supported.compute {
+                let diff = *fp_data.add(j) - (4.0 + (j as f32)*0.5);
+                if diff < -0.0001 || diff > 0.0001 { ok = false; }
+                j += 1;
+            }
+            free_bytes(fp_data as *mut u8);
+        }
+    }
+    release_gpu(&mut fp);
+    if !ok { return 67; }
+
+    let mut vs = shader_source(b"fn vertex(x:f32,y:f32,z:f32,w:f32)->Vec4 { return vec4(x*0.5,y,z,w); }\0".as_ptr());
+    let mut fs = shader_source(b"fn fragment(r:f32,g:f32,b:f32,a:f32,x:f32,y:f32)->Vec4 { let wave = 0.5+0.5*sin(x*0.1); return vec4(b,wave,r,a); }\0".as_ptr());
+    let swapped = set_shaders(s,fs,vs);
+    let bound = set_shaders(s,vs,fs);
+    ok = vs.count > 0 && fs.count > 0 && !swapped && bound == supported.shaders;
+    release_gpu(&mut vs);
+    release_gpu(&mut fs);
+    if !ok { return 64; }
+    if !supported.shaders { return 0; }
+    let cam = look_at(s,v(0.0,0.0,0.0),v(0.0,0.0,1.0),180.0);
+    begin_frame(s,cam,0x102030);
+    rect(s,0,0,s.w,s.h,0xff0000);
+    if !finish_frame(s,true) || !read_frame(s) { return 65; }
+    unsafe {
+        let left = *s.pixels.add(90*320+12);
+        let mid = *s.pixels.add(90*320+160);
+        let next = *s.pixels.add(90*320+180);
+        if left != 0x102030 || (mid & 0xff00ff) != 0x0000ff || mid == next { return 66; }
+    }
+    return 0;
+}
+
 fn main() -> i32 {
     let runtime = test_runtime();
     if runtime != 0 { return runtime; }
@@ -127,6 +199,7 @@ fn main() -> i32 {
         result = 23;
         if start_graphics(&mut device,0,&mut s,option(b"--software\0".as_ptr()),option(b"--gpu\0".as_ptr())) {
             result = exercise(s,image,times as *mut i64);
+            if result == 0 { result = test_gpu(s); }
             stop_graphics(&mut s);
         }
     }

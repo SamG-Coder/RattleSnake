@@ -1,0 +1,182 @@
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkPoint { x: f32,y: f32,z: f32,w: f32,color: u32,u: f32,t: f32,weight: f32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkDraw { pipe: usize,first: u32,count: u32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkClears { r: f32,g: f32,b: f32,a: f32,depth: f32,stencil: u32,pad: usize }
+
+fn vk_release(vk: *mut VkState) {
+    unsafe {
+        let dev = (*vk).device;
+        if dev != 0 {
+            vkDeviceWaitIdle(dev);
+            if (*vk).pool != 0 { vkDestroyCommandPool(dev,(*vk).pool,0); }
+            vk_free_pipes(dev,(*vk).opaque,(*vk).transparent,(*vk).overlay);
+            vk_drop_bindings(dev,(*vk).graphics);
+            vk_drop_bindings(dev,(*vk).compute);
+            if (*vk).sampler != 0 { vkDestroySampler(dev,(*vk).sampler,0); }
+            if (*vk).fb != 0 { vkDestroyFramebuffer(dev,(*vk).fb,0); }
+            if (*vk).pass != 0 { vkDestroyRenderPass(dev,(*vk).pass,0); }
+            vk_drop_target(dev,&mut (*vk).target);
+            vk_drop_target(dev,&mut (*vk).depth);
+            vk_drop_target(dev,&mut (*vk).texture);
+            vk_drop_buffer(dev,&mut (*vk).storage);
+            vk_drop_buffer(dev,&mut (*vk).vertices);
+            vk_drop_buffer(dev,&mut (*vk).readback);
+            vk_drop_buffer(dev,&mut (*vk).upload);
+            vkDestroyDevice(dev,0);
+        }
+        if (*vk).instance != 0 { vkDestroyInstance((*vk).instance,0); }
+        if ((*vk).props as usize) != 0 { free_bytes((*vk).props); }
+        if ((*vk).mem as usize) != 0 { free_bytes((*vk).mem as *mut u8); }
+        if ((*vk).draws as usize) != 0 { free_bytes((*vk).draws); }
+        free_bytes(vk as *mut u8);
+    }
+}
+
+fn vk_open(vk: *mut VkState,s: Surface,strict: bool) -> bool {
+    unsafe {
+        if !vk_init(vk,strict) { return false; }
+        let dev = (*vk).device;
+        (*vk).draws = allocate_bytes(8192*16);
+        (*vk).pixels = s.pixels;
+        if ((*vk).draws as usize) == 0 || !vk_bindings(dev,&mut (*vk).compute,7,32)
+            || !vk_bindings(dev,&mut (*vk).graphics,1,16)
+            || !vk_buffer(vk,&mut (*vk).storage,262144,32)
+            || !vk_buffer(vk,&mut (*vk).vertices,32*262144,128)
+            || !vk_buffer(vk,&mut (*vk).readback,(s.w*s.h*4) as usize,2)
+            || !vk_framebuffer(vk,s.w,s.h) { return false; }
+        let mut vs = shader_source(b"fn vertex(x:f32,y:f32,z:f32,w:f32)->Vec4 { return vec4(x,y,z,w); }\0".as_ptr());
+        let mut fs = shader_source(b"fn fragment(r:f32,g:f32,b:f32,a:f32)->Vec4 { return vec4(r,g,b,a); }\0".as_ptr());
+        let ok = vk_program(vk,vs,fs);
+        release_gpu(&mut vs);
+        release_gpu(&mut fs);
+        return ok;
+    }
+}
+
+fn vk_begin(vk: *mut VkState,cam: Camera,rgb: u32) {
+    unsafe {
+        (*vk).active = true;
+        (*vk).camera = cam;
+        (*vk).clear = rgb;
+        (*vk).used = 0;
+        (*vk).batches = 0;
+        (*vk).source = 0 as *const u32;
+    }
+}
+
+fn vk_reserve(vk: *mut VkState,pipe: usize,n: u32) -> bool {
+    unsafe {
+        if !(*vk).active || (*vk).failed || (*vk).used+n > 262144 {
+            (*vk).failed = true;
+            return false;
+        }
+        let list = (*vk).draws as *mut VkDraw;
+        let count = (*vk).batches;
+        if count > 0 && (*list.add(count-1)).pipe == pipe {
+            (*list.add(count-1)).count += n;
+        } else {
+            if count == 8192 { (*vk).failed = true; return false; }
+            *list.add(count) = VkDraw { pipe: pipe,first: (*vk).used,count: n };
+            (*vk).batches += 1;
+        }
+        return true;
+    }
+}
+
+fn vk_point(vk: *mut VkState,x: f64,y: f64,color: u32) {
+    unsafe {
+        let out0 = (*vk).vertices.mapped as *mut VkPoint;
+        *out0.add((*vk).used as usize) = VkPoint {
+            x: (2.0*x/((*vk).target.w as f64)-1.0) as f32,
+            y: (2.0*y/((*vk).target.h as f64)-1.0) as f32,w: 1.0,color: color };
+        (*vk).used += 1;
+    }
+}
+
+fn vk_world_point(vk: *mut VkState,a: Vertex,col: u32,weight: f32) {
+    unsafe {
+        let cam = (*vk).camera;
+        let q = view(cam,a.p);
+        let out0 = (*vk).vertices.mapped as *mut VkPoint;
+        *out0.add((*vk).used as usize) = VkPoint {
+            x: (q.x*cam.lens/cam.cx) as f32,y: (-q.y*cam.lens/cam.cy) as f32,
+            z: (q.z-cam.near) as f32,w: q.z as f32,color: col,
+            u: a.u as f32,t: a.t as f32,weight: weight };
+        (*vk).used += 1;
+    }
+}
+
+fn vk_triangle(vk: *mut VkState,a: Vertex,b: Vertex,c: Vertex,m: Paint) {
+    unsafe {
+        let mut pipe = (*vk).opaque;
+        if !m.write_depth { pipe = (*vk).transparent; }
+        if !vk_reserve(vk,pipe,3) { return; }
+        let mut color = m.color;
+        let mut weight: f32 = 0.0;
+        if m.texture.w > 0 {
+            if ((*vk).source as usize) != 0 && ((*vk).source as usize) != (m.texture.pixels as usize) {
+                (*vk).failed = true;
+                return;
+            }
+            (*vk).source = m.texture.pixels;
+            (*vk).tw = m.texture.w;
+            (*vk).th = m.texture.h;
+            color = 0xffffff;
+            weight = 1.0;
+        }
+        let col = rgba(color,limit(m.opacity,0.0,1.0));
+        vk_world_point(vk,a,col,weight);
+        vk_world_point(vk,b,col,weight);
+        vk_world_point(vk,c,col,weight);
+    }
+}
+
+fn vk_finish(vk: *mut VkState) -> bool {
+    unsafe {
+        if !(*vk).active || (*vk).failed { return false; }
+        (*vk).active = false;
+        let cmd = (*vk).cmd;
+        let target = (*vk).target;
+        if !vk_record(cmd) { return false; }
+        if ((*vk).source as usize) != 0 {
+            if !vk_texture(vk,(*vk).source,(*vk).tw,(*vk).th) { return false; }
+        } else {
+            if (*vk).texture.handle == 0 {
+                let white: u32 = 0xffffff;
+                if !vk_texture(vk,&white,1,1) { return false; }
+            }
+        }
+        let color = (*vk).clear;
+        let clear_values = VkClears { r: ((color>>16)&255) as f32/255.0,g: ((color>>8)&255) as f32/255.0,
+            b: (color&255) as f32/255.0,a: 1.0,depth: 1.0 };
+        let begin = VkRenderPassBeginInfo { sType: 43,renderPass: (*vk).pass,framebuffer: (*vk).fb,
+            renderArea: vk_area(target),clearValueCount: 2,pClearValues: (&clear_values as usize) };
+        vkCmdBeginRenderPass(cmd,&begin,0);
+        let zero: usize = 0;
+        vkCmdBindVertexBuffers(cmd,0,1,&(*vk).vertices.handle,&zero);
+        vkCmdBindDescriptorSets(cmd,0,(*vk).graphics.layout,0,1,&(*vk).graphics.set,0,0);
+        let mut i: usize = 0;
+        while i < (*vk).batches {
+            let draw = *((*vk).draws as *const VkDraw).add(i);
+            vkCmdBindPipeline(cmd,0,draw.pipe);
+            vkCmdDraw(cmd,draw.count,1,draw.first,0);
+            i += 1;
+        }
+        vkCmdEndRenderPass(cmd);
+        let region = vk_region(target.w,target.h);
+        vkCmdCopyImageToBuffer(cmd,target.handle,6,(*vk).readback.handle,1,&region);
+        if !vk_wait(cmd,(*vk).queue,0x1000,0x1000) { return false; }
+        let src = (*vk).readback.mapped as *const u32;
+        i = 0;
+        while i < ((target.w*target.h) as usize) {
+            *(*vk).pixels.add(i) = *src.add(i) & 0xffffff;
+            i += 1;
+        }
+        return true;
+    }
+}

@@ -1,0 +1,66 @@
+// Vulkan declarations adapted from vulkan_core.h
+// Copyright 2015-2026 The Khronos Group Inc.
+// SPDX-License-Identifier: Apache-2.0
+unsafe extern "C" {
+    fn vkCreateInstance(pCreateInfo: *const VkInstanceCreateInfo, pAllocator: usize, pInstance: *mut usize) -> i32;
+    fn vkDestroyInstance(instance: usize, pAllocator: usize);
+    fn vkEnumeratePhysicalDevices(instance: usize, pPhysicalDeviceCount: *mut u32, pPhysicalDevices: usize) -> i32;
+    fn vkGetPhysicalDeviceProperties(physicalDevice: usize, pProperties: usize);
+    fn vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice: usize, pQueueFamilyPropertyCount: *mut u32, pQueueFamilyProperties: usize);
+    fn vkGetPhysicalDeviceMemoryProperties(physicalDevice: usize, pMemoryProperties: usize);
+    fn vkCreateDevice(physicalDevice: usize, pCreateInfo: *const VkDeviceCreateInfo, pAllocator: usize, pDevice: *mut usize) -> i32;
+    fn vkDestroyDevice(device: usize, pAllocator: usize);
+    fn vkGetDeviceQueue(device: usize, queueFamilyIndex: u32, queueIndex: u32, pQueue: *mut usize);
+    fn vkDeviceWaitIdle(device: usize) -> i32;
+    fn vkCreateCommandPool(device: usize, pCreateInfo: *const VkCommandPoolCreateInfo, pAllocator: usize, pCommandPool: *mut usize) -> i32;
+    fn vkDestroyCommandPool(device: usize, commandPool: usize, pAllocator: usize);
+    fn vkAllocateCommandBuffers(device: usize, pAllocateInfo: *const VkCommandBufferAllocateInfo, pCommandBuffers: *mut usize) -> i32;
+    fn vkResetCommandBuffer(commandBuffer: usize, flags: u32) -> i32;
+    fn vkBeginCommandBuffer(commandBuffer: usize, pBeginInfo: *const VkCommandBufferBeginInfo) -> i32;
+    fn vkEndCommandBuffer(commandBuffer: usize) -> i32;
+    fn vkQueueSubmit(queue: usize, submitCount: u32, pSubmits: *const VkSubmitInfo, fence: usize) -> i32;
+    fn vkQueueWaitIdle(queue: usize) -> i32;
+    fn vkCreateBuffer(device: usize, pCreateInfo: *const VkBufferCreateInfo, pAllocator: usize, pBuffer: *mut usize) -> i32;
+    fn vkDestroyBuffer(device: usize, buffer: usize, pAllocator: usize);
+    fn vkGetBufferMemoryRequirements(device: usize, buffer: usize, pMemoryRequirements: *mut VkMemoryRequirements);
+    fn vkAllocateMemory(device: usize, pAllocateInfo: *const VkMemoryAllocateInfo, pAllocator: usize, pMemory: *mut usize) -> i32;
+    fn vkFreeMemory(device: usize, memory: usize, pAllocator: usize);
+    fn vkBindBufferMemory(device: usize, buffer: usize, memory: usize, memoryOffset: usize) -> i32;
+    fn vkMapMemory(device: usize, memory: usize, offset: usize, size: usize, flags: u32, ppData: *mut usize) -> i32;
+    fn vkUnmapMemory(device: usize, memory: usize);
+    fn vkCreateDescriptorSetLayout(device: usize, pCreateInfo: *const VkDescriptorSetLayoutCreateInfo, pAllocator: usize, pSetLayout: *mut usize) -> i32;
+    fn vkDestroyDescriptorSetLayout(device: usize, descriptorSetLayout: usize, pAllocator: usize);
+    fn vkCreatePipelineLayout(device: usize, pCreateInfo: *const VkPipelineLayoutCreateInfo, pAllocator: usize, pPipelineLayout: *mut usize) -> i32;
+    fn vkDestroyPipelineLayout(device: usize, pipelineLayout: usize, pAllocator: usize);
+    fn vkCreateDescriptorPool(device: usize, pCreateInfo: *const VkDescriptorPoolCreateInfo, pAllocator: usize, pDescriptorPool: *mut usize) -> i32;
+    fn vkDestroyDescriptorPool(device: usize, descriptorPool: usize, pAllocator: usize);
+    fn vkAllocateDescriptorSets(device: usize, pAllocateInfo: *const VkDescriptorSetAllocateInfo, pDescriptorSets: *mut usize) -> i32;
+    fn vkUpdateDescriptorSets(device: usize, descriptorWriteCount: u32, pDescriptorWrites: *const VkWriteDescriptorSet, descriptorCopyCount: u32, pDescriptorCopies: usize);
+    fn vkCreateShaderModule(device: usize, pCreateInfo: *const VkShaderModuleCreateInfo, pAllocator: usize, pShaderModule: *mut usize) -> i32;
+    fn vkDestroyShaderModule(device: usize, shaderModule: usize, pAllocator: usize);
+    fn vkCreateComputePipelines(device: usize, pipelineCache: usize, createInfoCount: u32, pCreateInfos: *const VkComputePipelineCreateInfo, pAllocator: usize, pPipelines: *mut usize) -> i32;
+    fn vkDestroyPipeline(device: usize, pipeline: usize, pAllocator: usize);
+    fn vkCmdBindPipeline(commandBuffer: usize, pipelineBindPoint: u32, pipeline: usize);
+    fn vkCmdBindDescriptorSets(commandBuffer: usize, pipelineBindPoint: u32, layout: usize, firstSet: u32, descriptorSetCount: u32, pDescriptorSets: *const usize, dynamicOffsetCount: u32, pDynamicOffsets: usize);
+    fn vkCmdDispatch(commandBuffer: usize, groupCountX: u32, groupCountY: u32, groupCountZ: u32);
+    fn vkCmdPipelineBarrier(commandBuffer: usize, srcStageMask: u32, dstStageMask: u32, dependencyFlags: u32, memoryBarrierCount: u32, pMemoryBarriers: usize, bufferMemoryBarrierCount: u32, pBufferMemoryBarriers: usize, imageMemoryBarrierCount: u32, pImageMemoryBarriers: usize);
+    fn vkCreateImage(device: usize, pCreateInfo: *const VkImageCreateInfo, pAllocator: usize, pImage: *mut usize) -> i32;
+    fn vkDestroyImage(device: usize, image: usize, pAllocator: usize);
+    fn vkGetImageMemoryRequirements(device: usize, image: usize, pMemoryRequirements: *mut VkMemoryRequirements);
+    fn vkBindImageMemory(device: usize, image: usize, memory: usize, memoryOffset: usize) -> i32;
+    fn vkCreateImageView(device: usize, pCreateInfo: *const VkImageViewCreateInfo, pAllocator: usize, pView: *mut usize) -> i32;
+    fn vkDestroyImageView(device: usize, imageView: usize, pAllocator: usize);
+    fn vkCreateSampler(device: usize, pCreateInfo: *const VkSamplerCreateInfo, pAllocator: usize, pSampler: *mut usize) -> i32;
+    fn vkDestroySampler(device: usize, sampler: usize, pAllocator: usize);
+    fn vkCreateRenderPass(device: usize, pCreateInfo: *const VkRenderPassCreateInfo, pAllocator: usize, pRenderPass: *mut usize) -> i32;
+    fn vkDestroyRenderPass(device: usize, renderPass: usize, pAllocator: usize);
+    fn vkCreateFramebuffer(device: usize, pCreateInfo: *const VkFramebufferCreateInfo, pAllocator: usize, pFramebuffer: *mut usize) -> i32;
+    fn vkDestroyFramebuffer(device: usize, framebuffer: usize, pAllocator: usize);
+    fn vkCreateGraphicsPipelines(device: usize, pipelineCache: usize, createInfoCount: u32, pCreateInfos: *const VkGraphicsPipelineCreateInfo, pAllocator: usize, pPipelines: *mut usize) -> i32;
+    fn vkCmdBeginRenderPass(commandBuffer: usize, pRenderPassBegin: *const VkRenderPassBeginInfo, contents: u32);
+    fn vkCmdEndRenderPass(commandBuffer: usize);
+    fn vkCmdBindVertexBuffers(commandBuffer: usize, firstBinding: u32, bindingCount: u32, pBuffers: *const usize, pOffsets: *const usize);
+    fn vkCmdDraw(commandBuffer: usize, vertexCount: u32, instanceCount: u32, firstVertex: u32, firstInstance: u32);
+    fn vkCmdCopyBufferToImage(commandBuffer: usize, srcBuffer: usize, dstImage: usize, dstImageLayout: u32, regionCount: u32, pRegions: *const VkBufferImageCopy);
+    fn vkCmdCopyImageToBuffer(commandBuffer: usize, srcImage: usize, srcImageLayout: u32, dstBuffer: usize, regionCount: u32, pRegions: *const VkBufferImageCopy);
+}

@@ -17,7 +17,7 @@ try {
         git -C compiler fetch origin $rev
         if ($LASTEXITCODE) { throw 'Compiler fetch failed' }
     }
-    wsl.exe -d $Distro --exec git -C compiler sparse-checkout set --no-cone /rattle/compiler/backend/windows/
+    wsl.exe -d $Distro --exec git -C compiler sparse-checkout set --no-cone /rattle/compiler/backend/windows/ /rattle/compiler/backend/spirv/
     if ($LASTEXITCODE) { throw 'Sparse checkout failed' }
     wsl.exe -d $Distro --exec git -C compiler checkout --detach $rev
     if ($LASTEXITCODE) { throw 'Compiler checkout failed' }

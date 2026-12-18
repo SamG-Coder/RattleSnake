@@ -1,0 +1,52 @@
+// Backend tags are part of the portable API. Native handles stay private.
+#[derive(Clone, Copy)]
+pub struct Backend { id: u32 }
+pub fn automatic() -> Backend { return Backend { id: 0 }; }
+pub fn software_backend() -> Backend { return Backend { id: 1 }; }
+pub fn opengl_backend() -> Backend { return Backend { id: 2 }; }
+pub fn vulkan_backend() -> Backend { return Backend { id: 3 }; }
+pub fn directx12_backend() -> Backend { return Backend { id: 4 }; }
+pub fn metal_backend() -> Backend { return Backend { id: 5 }; }
+
+#[derive(Clone, Copy)]
+pub struct Capabilities {
+    implemented: bool, shaders: bool,compute: bool,four_samples: bool,direct_present: bool,
+}
+
+pub fn capabilities(b: Backend) -> Capabilities {
+    return Capabilities { implemented: b.id >= 1 && b.id <= 3,
+        shaders: b.id == 3,compute: b.id == 3,four_samples: b.id == 2,direct_present: b.id == 2 };
+}
+
+#[derive(Clone, Copy)]
+pub struct Device { backend: Backend,state: *mut u8 }
+pub fn new_device() -> Device { return Device { backend: automatic(),state: 0 as *mut u8 }; }
+
+pub fn shader_source(source: *const u8) -> GpuCode {
+    let mut n: usize = 0;
+    unsafe {
+        if (source as usize) != 0 {
+            while n < 65537 && *source.add(n) != 0 { n += 1; }
+        }
+    }
+    return compile_gpu(source,n);
+}
+
+fn rgba(rgb: u32, opacity: f64) -> u32 {
+    return ((rgb & 255) << 16) | (rgb & 65280) | ((rgb >> 16) & 255)
+        | (((opacity*255.0+0.5) as u32) << 24);
+}
+
+pub fn shader_file(path: *const u8) -> GpuCode {
+    unsafe {
+        let file = fopen(path,b"rb\0".as_ptr());
+        if file == 0 { return compile_gpu(0 as *const u8,0); }
+        let bytes = allocate_bytes(65537);
+        if (bytes as usize) == 0 { fclose(file); return compile_gpu(bytes,0); }
+        let n = fread(bytes,1,65537,file);
+        fclose(file);
+        let result = compile_gpu(bytes,n);
+        free_bytes(bytes);
+        return result;
+    }
+}

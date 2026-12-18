@@ -1,17 +1,17 @@
-fn device_close(d: *mut Device) {
+fn gl_close(d: *mut GlState) {
     unsafe {
         context_close((*d).context);
         if ((*d).stream as usize) != 0 { free_bytes((*d).stream as *mut u8); }
-        *d = new_device();
+        *d = new_gl();
     }
 }
 
-fn device_open(d: *mut Device,window: usize,w: i32,h: i32) -> bool {
+fn gl_open(d: *mut GlState,window: usize,w: i32,h: i32) -> bool {
     unsafe {
         (*d).context = context_open(window,w,h);
         if !context_valid((*d).context) { return false; }
         (*d).stream = allocate_bytes(32768*24) as *mut StreamPoint;
-        if ((*d).stream as usize) == 0 { device_close(d); return false; }
+        if ((*d).stream as usize) == 0 { gl_close(d); return false; }
         (*d).width = w;
         (*d).height = h;
         glEnable(0x0be2);
@@ -23,7 +23,7 @@ fn device_open(d: *mut Device,window: usize,w: i32,h: i32) -> bool {
         glTexParameteri(0x0de1,0x2801,0x2703);
         glTexParameteri(0x0de1,0x2802,0x812f);
         glTexParameteri(0x0de1,0x2803,0x812f);
-        if glGetError() != 0 { device_close(d); return false; }
+        if glGetError() != 0 { gl_close(d); return false; }
         let mut max_filter: i32 = 0;
         glGetIntegerv(0x84ff,&mut max_filter);
         if glGetError() == 0 && max_filter > 1 {
@@ -37,7 +37,7 @@ unsafe extern "C" {
     fn glClearColor(r: f32,g: f32,b: f32,a: f32);
 }
 
-fn device_begin(d: *mut Device,cam: Camera,rgb: u32) {
+fn gl_begin(d: *mut GlState,cam: Camera,rgb: u32) {
     unsafe {
         let size = context_size((*d).context);
         let w = lesser(size.right,size.bottom*(*d).width/(*d).height);
@@ -67,7 +67,7 @@ fn device_begin(d: *mut Device,cam: Camera,rgb: u32) {
     }
 }
 
-fn device_triangle(d: *mut Device,a: Vertex,b: Vertex,c: Vertex,m: Paint) {
+fn gl_triangle(d: *mut GlState,a: Vertex,b: Vertex,c: Vertex,m: Paint) {
     let mut mode: i32 = 1;
     if m.write_depth { mode += 4; }
     let mut col = rgba(m.color,limit(m.opacity,0.0,1.0));
@@ -88,7 +88,7 @@ fn device_triangle(d: *mut Device,a: Vertex,b: Vertex,c: Vertex,m: Paint) {
     emit(d,c.p.x,c.p.y,c.p.z,c.u,c.t,col);
 }
 
-fn device_end(d: *mut Device,offscreen: bool) -> bool {
+fn gl_end(d: *mut GlState,offscreen: bool) -> bool {
     submit(d);
     unsafe {
         if offscreen { glFinish(); }
@@ -98,7 +98,7 @@ fn device_end(d: *mut Device,offscreen: bool) -> bool {
     }
 }
 
-fn device_read(s: Surface) -> bool {
+fn gl_read(s: Surface) -> bool {
     unsafe {
         let tmp = s.depth as *mut u32;
         glReadPixels(0,0,s.w,s.h,0x80e1,0x1401,tmp);
@@ -116,7 +116,7 @@ fn device_read(s: Surface) -> bool {
     }
 }
 // Keep a running average in a second GPU texture. No CPU readback.
-fn device_resolve(d: *mut Device) {
+fn gl_resolve(d: *mut GlState) {
     unsafe {
         let index = (*d).sample;
         if (*d).samples == 1 || (*d).vw <= 0 || (*d).vh <= 0 { return; }
@@ -144,6 +144,6 @@ fn device_resolve(d: *mut Device) {
     }
 }
 
-fn device_name() -> *const u8 {
+fn gl_name() -> *const u8 {
     unsafe { return glGetString(0x1f01); }
 }

@@ -1,0 +1,676 @@
+// Vulkan declarations adapted from vulkan_core.h
+// Copyright 2015-2026 The Khronos Group Inc.
+// SPDX-License-Identifier: Apache-2.0
+// Vulkan 1.0 ABI subset derived from the Khronos Vulkan SDK headers.
+// All handles and native pointers are 64-bit on the two supported targets.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkExtent2D {
+    width: u32,
+    height: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkExtent3D {
+    width: u32,
+    height: u32,
+    depth: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkOffset2D {
+    x: i32,
+    y: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkOffset3D {
+    x: i32,
+    y: i32,
+    z: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkRect2D {
+    offset: VkOffset2D,
+    extent: VkExtent2D,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkImageSubresourceRange {
+    aspectMask: u32,
+    baseMipLevel: u32,
+    levelCount: u32,
+    baseArrayLayer: u32,
+    layerCount: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkImageSubresourceLayers {
+    aspectMask: u32,
+    mipLevel: u32,
+    baseArrayLayer: u32,
+    layerCount: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkInstanceCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    pApplicationInfo: usize,
+    enabledLayerCount: u32,
+    ppEnabledLayerNames: usize,
+    enabledExtensionCount: u32,
+    ppEnabledExtensionNames: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkDeviceQueueCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    queueFamilyIndex: u32,
+    queueCount: u32,
+    pQueuePriorities: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkDeviceCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    queueCreateInfoCount: u32,
+    pQueueCreateInfos: usize,
+    enabledLayerCount: u32,
+    ppEnabledLayerNames: usize,
+    enabledExtensionCount: u32,
+    ppEnabledExtensionNames: usize,
+    pEnabledFeatures: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkQueueFamilyProperties {
+    queueFlags: u32,
+    queueCount: u32,
+    timestampValidBits: u32,
+    minImageTransferGranularity: VkExtent3D,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkMemoryRequirements {
+    size: usize,
+    alignment: usize,
+    memoryTypeBits: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkMemoryAllocateInfo {
+    sType: u32,
+    pNext: usize,
+    allocationSize: usize,
+    memoryTypeIndex: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkBufferCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    size: usize,
+    usage: u32,
+    sharingMode: u32,
+    queueFamilyIndexCount: u32,
+    pQueueFamilyIndices: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkCommandPoolCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    queueFamilyIndex: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkCommandBufferAllocateInfo {
+    sType: u32,
+    pNext: usize,
+    commandPool: usize,
+    level: u32,
+    commandBufferCount: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkCommandBufferBeginInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    pInheritanceInfo: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkSubmitInfo {
+    sType: u32,
+    pNext: usize,
+    waitSemaphoreCount: u32,
+    pWaitSemaphores: usize,
+    pWaitDstStageMask: usize,
+    commandBufferCount: u32,
+    pCommandBuffers: usize,
+    signalSemaphoreCount: u32,
+    pSignalSemaphores: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkDescriptorSetLayoutBinding {
+    binding: u32,
+    descriptorType: u32,
+    descriptorCount: u32,
+    stageFlags: u32,
+    pImmutableSamplers: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkDescriptorSetLayoutCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    bindingCount: u32,
+    pBindings: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkPipelineLayoutCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    setLayoutCount: u32,
+    pSetLayouts: usize,
+    pushConstantRangeCount: u32,
+    pPushConstantRanges: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkDescriptorPoolSize {
+    kind: u32,
+    descriptorCount: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkDescriptorPoolCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    maxSets: u32,
+    poolSizeCount: u32,
+    pPoolSizes: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkDescriptorSetAllocateInfo {
+    sType: u32,
+    pNext: usize,
+    descriptorPool: usize,
+    descriptorSetCount: u32,
+    pSetLayouts: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkDescriptorBufferInfo {
+    buffer: usize,
+    offset: usize,
+    range: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkDescriptorImageInfo {
+    sampler: usize,
+    imageView: usize,
+    imageLayout: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkWriteDescriptorSet {
+    sType: u32,
+    pNext: usize,
+    dstSet: usize,
+    dstBinding: u32,
+    dstArrayElement: u32,
+    descriptorCount: u32,
+    descriptorType: u32,
+    pImageInfo: usize,
+    pBufferInfo: usize,
+    pTexelBufferView: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkShaderModuleCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    codeSize: usize,
+    pCode: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkPipelineShaderStageCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    stage: u32,
+    module: usize,
+    pName: usize,
+    pSpecializationInfo: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkComputePipelineCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    stage: VkPipelineShaderStageCreateInfo,
+    layout: usize,
+    basePipelineHandle: usize,
+    basePipelineIndex: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkImageCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    imageType: u32,
+    format: u32,
+    extent: VkExtent3D,
+    mipLevels: u32,
+    arrayLayers: u32,
+    samples: u32,
+    tiling: u32,
+    usage: u32,
+    sharingMode: u32,
+    queueFamilyIndexCount: u32,
+    pQueueFamilyIndices: usize,
+    initialLayout: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkComponentMapping {
+    r: u32,
+    g: u32,
+    b: u32,
+    a: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkImageViewCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    image: usize,
+    viewType: u32,
+    format: u32,
+    components: VkComponentMapping,
+    subresourceRange: VkImageSubresourceRange,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkSamplerCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    magFilter: u32,
+    minFilter: u32,
+    mipmapMode: u32,
+    addressModeU: u32,
+    addressModeV: u32,
+    addressModeW: u32,
+    mipLodBias: f32,
+    anisotropyEnable: u32,
+    maxAnisotropy: f32,
+    compareEnable: u32,
+    compareOp: u32,
+    minLod: f32,
+    maxLod: f32,
+    borderColor: u32,
+    unnormalizedCoordinates: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkAttachmentDescription {
+    flags: u32,
+    format: u32,
+    samples: u32,
+    loadOp: u32,
+    storeOp: u32,
+    stencilLoadOp: u32,
+    stencilStoreOp: u32,
+    initialLayout: u32,
+    finalLayout: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkAttachmentReference {
+    attachment: u32,
+    layout: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkSubpassDescription {
+    flags: u32,
+    pipelineBindPoint: u32,
+    inputAttachmentCount: u32,
+    pInputAttachments: usize,
+    colorAttachmentCount: u32,
+    pColorAttachments: usize,
+    pResolveAttachments: usize,
+    pDepthStencilAttachment: usize,
+    preserveAttachmentCount: u32,
+    pPreserveAttachments: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkSubpassDependency {
+    srcSubpass: u32,
+    dstSubpass: u32,
+    srcStageMask: u32,
+    dstStageMask: u32,
+    srcAccessMask: u32,
+    dstAccessMask: u32,
+    dependencyFlags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkRenderPassCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    attachmentCount: u32,
+    pAttachments: usize,
+    subpassCount: u32,
+    pSubpasses: usize,
+    dependencyCount: u32,
+    pDependencies: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkFramebufferCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    renderPass: usize,
+    attachmentCount: u32,
+    pAttachments: usize,
+    width: u32,
+    height: u32,
+    layers: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkVertexInputBindingDescription {
+    binding: u32,
+    stride: u32,
+    inputRate: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkVertexInputAttributeDescription {
+    location: u32,
+    binding: u32,
+    format: u32,
+    offset: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkPipelineVertexInputStateCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    vertexBindingDescriptionCount: u32,
+    pVertexBindingDescriptions: usize,
+    vertexAttributeDescriptionCount: u32,
+    pVertexAttributeDescriptions: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkPipelineInputAssemblyStateCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    topology: u32,
+    primitiveRestartEnable: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkViewport {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    minDepth: f32,
+    maxDepth: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkPipelineViewportStateCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    viewportCount: u32,
+    pViewports: usize,
+    scissorCount: u32,
+    pScissors: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkPipelineRasterizationStateCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    depthClampEnable: u32,
+    rasterizerDiscardEnable: u32,
+    polygonMode: u32,
+    cullMode: u32,
+    frontFace: u32,
+    depthBiasEnable: u32,
+    depthBiasConstantFactor: f32,
+    depthBiasClamp: f32,
+    depthBiasSlopeFactor: f32,
+    lineWidth: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkPipelineMultisampleStateCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    rasterizationSamples: u32,
+    sampleShadingEnable: u32,
+    minSampleShading: f32,
+    pSampleMask: usize,
+    alphaToCoverageEnable: u32,
+    alphaToOneEnable: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkStencilOpState {
+    failOp: u32,
+    passOp: u32,
+    depthFailOp: u32,
+    compareOp: u32,
+    compareMask: u32,
+    writeMask: u32,
+    reference: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkPipelineDepthStencilStateCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    depthTestEnable: u32,
+    depthWriteEnable: u32,
+    depthCompareOp: u32,
+    depthBoundsTestEnable: u32,
+    stencilTestEnable: u32,
+    front: VkStencilOpState,
+    back: VkStencilOpState,
+    minDepthBounds: f32,
+    maxDepthBounds: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkPipelineColorBlendAttachmentState {
+    blendEnable: u32,
+    srcColorBlendFactor: u32,
+    dstColorBlendFactor: u32,
+    colorBlendOp: u32,
+    srcAlphaBlendFactor: u32,
+    dstAlphaBlendFactor: u32,
+    alphaBlendOp: u32,
+    colorWriteMask: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkPipelineColorBlendStateCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    logicOpEnable: u32,
+    logicOp: u32,
+    attachmentCount: u32,
+    pAttachments: usize,
+    blendConstants0: f32,
+    blendConstants1: f32,
+    blendConstants2: f32,
+    blendConstants3: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkGraphicsPipelineCreateInfo {
+    sType: u32,
+    pNext: usize,
+    flags: u32,
+    stageCount: u32,
+    pStages: usize,
+    pVertexInputState: usize,
+    pInputAssemblyState: usize,
+    pTessellationState: usize,
+    pViewportState: usize,
+    pRasterizationState: usize,
+    pMultisampleState: usize,
+    pDepthStencilState: usize,
+    pColorBlendState: usize,
+    pDynamicState: usize,
+    layout: usize,
+    renderPass: usize,
+    subpass: u32,
+    basePipelineHandle: usize,
+    basePipelineIndex: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkRenderPassBeginInfo {
+    sType: u32,
+    pNext: usize,
+    renderPass: usize,
+    framebuffer: usize,
+    renderArea: VkRect2D,
+    clearValueCount: u32,
+    pClearValues: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkBufferImageCopy {
+    bufferOffset: usize,
+    bufferRowLength: u32,
+    bufferImageHeight: u32,
+    imageSubresource: VkImageSubresourceLayers,
+    imageOffset: VkOffset3D,
+    imageExtent: VkExtent3D,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkImageMemoryBarrier {
+    sType: u32,
+    pNext: usize,
+    srcAccessMask: u32,
+    dstAccessMask: u32,
+    oldLayout: u32,
+    newLayout: u32,
+    srcQueueFamilyIndex: u32,
+    dstQueueFamilyIndex: u32,
+    image: usize,
+    subresourceRange: VkImageSubresourceRange,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkMemoryBarrier {
+    sType: u32,
+    pNext: usize,
+    srcAccessMask: u32,
+    dstAccessMask: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkApplicationInfo {
+    sType: u32,pNext: usize,pApplicationName: usize,applicationVersion: u32,
+    pEngineName: usize,engineVersion: u32,apiVersion: u32,
+}

@@ -11,62 +11,187 @@ fn starts_with(text: *const u8,prefix: *const u8) -> bool {
     }
 }
 
-fn start_graphics(d: *mut Device, window: usize, target: *mut Surface, software: bool, strict: bool) -> bool {
-    if software { return !strict; }
+// The graphics API owns selection and dispatch. A concrete backend never
+// forwards unsupported work to another driver.
+pub fn open_graphics(d: *mut Device,window: usize,target: *mut Surface,b: Backend,strict: bool) -> bool {
     unsafe {
-        if !device_open(d,window,(*target).w,(*target).h) { return !strict && !option(b"--gl\0".as_ptr()); }
-        let name = device_name();
-        if (name as usize) == 0 || (strict && (starts_with(name,b"llvmpipe\0".as_ptr())
-            || starts_with(name,b"softpipe\0".as_ptr()) || starts_with(name,b"Software Rasterizer\0".as_ptr()))) {
-            device_close(d);
-            return false;
+        if (*target).w == 0 || hardware(*target) || (*d).backend.id != 0 { return false; }
+        if b.id != 0 && !capabilities(b).implemented { return false; }
+        if b.id == 1 {
+            if strict { return false; }
+            return true;
         }
+        let state = allocate_bytes(2048);
+        if (state as usize) == 0 { return false; }
+        if b.id == 3 {
+            let vk = state as *mut VkState;
+            if !vk_open(vk,*target,strict) { vk_release(vk); return false; }
+            (*d).backend = vulkan_backend();
+        } else {
+            let gl = state as *mut GlState;
+            *gl = new_gl();
+            if !gl_open(gl,window,(*target).w,(*target).h) {
+                free_bytes(state);
+                if b.id != 0 || strict { return false; }
+                return true;
+            }
+            let name = gl_name();
+            if (name as usize) == 0 || (strict && (starts_with(name,b"llvmpipe\0".as_ptr())
+                || starts_with(name,b"softpipe\0".as_ptr()) || starts_with(name,b"Software Rasterizer\0".as_ptr()))) {
+                gl_close(gl);
+                free_bytes(state);
+                return false;
+            }
+            (*d).backend = opengl_backend();
+        }
+        (*d).state = state;
         (*target).device = d;
         return true;
     }
 }
 
-fn stop_graphics(s: *mut Surface) {
+#[derive(Clone, Copy)]
+pub struct Requirements { shaders: bool,compute: bool }
+
+fn supports(b: Backend,r: Requirements) -> bool {
+    let caps = capabilities(b);
+    return caps.implemented && (!r.shaders || caps.shaders) && (!r.compute || caps.compute);
+}
+
+fn select_graphics(d: *mut Device,window: usize,target: *mut Surface,software: bool,strict: bool,r: Requirements) -> bool {
+    let mut b = automatic();
+    let mut count: i32 = 0;
+    if software { b = software_backend(); count += 1; }
+    if option(b"--gl\0".as_ptr()) { b = opengl_backend(); count += 1; }
+    if option(b"--vulkan\0".as_ptr()) { b = vulkan_backend(); count += 1; }
+    if option(b"--dx12\0".as_ptr()) { b = directx12_backend(); count += 1; }
+    if option(b"--metal\0".as_ptr()) { b = metal_backend(); count += 1; }
+    if count > 1 { return false; }
+    if b.id == 0 && (r.shaders || r.compute) {
+        let mut i: u32 = 2;
+        while i <= 5 {
+            let candidate = Backend { id: i };
+            if supports(candidate,r) && open_graphics(d,window,target,candidate,strict) { return true; }
+            i += 1;
+        }
+        return false;
+    }
+    if b.id != 0 && !supports(b,r) { return false; }
+    return open_graphics(d,window,target,b,strict);
+}
+
+fn start_graphics(d: *mut Device,window: usize,target: *mut Surface,software: bool,strict: bool) -> bool {
+    return select_graphics(d,window,target,software,strict,Requirements { shaders: false,compute: false });
+}
+
+pub fn backend_of(s: Surface) -> Backend {
+    if !hardware(s) { return software_backend(); }
+    unsafe { return (*s.device).backend; }
+}
+
+pub fn stop_graphics(s: *mut Surface) {
     unsafe {
-        if hardware(*s) { device_close((*s).device); }
+        if !hardware(*s) { return; }
+        let d = (*s).device;
+        if (*d).backend.id == 3 { vk_release((*d).state as *mut VkState); }
+        if (*d).backend.id == 2 {
+            gl_close((*d).state as *mut GlState);
+            free_bytes((*d).state);
+        }
+        *d = new_device();
         (*s).device = 0 as *mut Device;
     }
 }
 
-fn begin_frame(s: Surface,cam: Camera,rgb: u32) {
-    if hardware(s) { device_begin(s.device,cam,rgb); }
-    else { clear(s,rgb); }
+pub fn begin_frame(s: Surface,cam: Camera,rgb: u32) {
+    let b = backend_of(s);
+    unsafe {
+        if b.id == 3 { vk_begin((*s.device).state as *mut VkState,cam,rgb); return; }
+        if b.id == 2 { gl_begin((*s.device).state as *mut GlState,cam,rgb); return; }
+    }
+    clear(s,rgb);
 }
 
-fn finish_frame(s: Surface,offscreen: bool) -> bool {
-    if !hardware(s) { return true; }
-    return device_end(s.device,offscreen);
+pub fn finish_frame(s: Surface,offscreen: bool) -> bool {
+    let b = backend_of(s);
+    unsafe {
+        if b.id == 3 { return vk_finish((*s.device).state as *mut VkState); }
+        if b.id == 2 { return gl_end((*s.device).state as *mut GlState,offscreen); }
+    }
+    return true;
 }
 
-fn read_frame(s: Surface) -> bool {
-    if !hardware(s) { return true; }
-    return device_read(s);
+pub fn read_frame(s: Surface) -> bool {
+    if backend_of(s).id == 2 { return gl_read(s); }
+    return true;
 }
 
-pub fn sample_count(s: Surface, quality: bool) -> i32 {
-    if quality && hardware(s) { return 4; }
+pub fn sample_count(s: Surface,quality: bool) -> i32 {
+    if quality && capabilities(backend_of(s)).four_samples { return 4; }
     return 1;
 }
 
 pub fn begin_sample(s: Surface,index: i32,count: i32) {
-    if hardware(s) {
+    if backend_of(s).id == 2 {
         unsafe {
-            (*s.device).sample = index;
-            (*s.device).samples = count;
+            let gl = (*s.device).state as *mut GlState;
+            (*gl).sample = index;
+            (*gl).samples = count;
         }
     }
 }
 
 pub fn end_sample(s: Surface) {
-    if hardware(s) { device_resolve(s.device); }
+    unsafe { if backend_of(s).id == 2 { gl_resolve((*s.device).state as *mut GlState); } }
 }
 
 pub fn renderer_name(s: Surface) -> *const u8 {
-    if hardware(s) { return device_name(); }
+    if backend_of(s).id == 2 { return gl_name(); }
+    unsafe {
+        if backend_of(s).id == 3 {
+            let vk = (*s.device).state as *mut VkState;
+            return (*vk).props.add(20);
+        }
+    }
     return b"Software\0".as_ptr();
+}
+
+pub fn set_shaders(s: Surface,vs: GpuCode,fs: GpuCode) -> bool {
+    if !capabilities(backend_of(s)).shaders { return false; }
+    unsafe { return vk_program((*s.device).state as *mut VkState,vs,fs); }
+}
+
+pub unsafe fn dispatch_u32(s: Surface,code: GpuCode,values: *mut u32,count: usize) -> bool {
+    if !capabilities(backend_of(s)).compute || code.floating { return false; }
+    return vk_dispatch((*s.device).state as *mut VkState,code,values,count);
+}
+
+fn device_triangle(d: *mut Device,a: Vertex,b: Vertex,c: Vertex,m: Paint) {
+    unsafe {
+        if (*d).backend.id == 3 { vk_triangle((*d).state as *mut VkState,a,b,c,m); }
+        else { gl_triangle((*d).state as *mut GlState,a,b,c,m); }
+    }
+}
+
+fn reserve_overlay(d: *mut Device,count: i32) -> bool {
+    unsafe {
+        if (*d).backend.id == 3 {
+            let vk = (*d).state as *mut VkState;
+            return vk_reserve(vk,(*vk).overlay,count as u32);
+        }
+        batch((*d).state as *mut GlState,0,count);
+        return true;
+    }
+}
+
+fn point2(d: *mut Device,x: f64,y: f64,color: u32) {
+    unsafe {
+        if (*d).backend.id == 3 { vk_point((*d).state as *mut VkState,x,y,color); }
+        else { emit((*d).state as *mut GlState,x,y,0.0,0.0,0.0,color); }
+    }
+}
+
+pub unsafe fn dispatch_f32(s: Surface,code: GpuCode,values: *mut f32,count: usize) -> bool {
+    if !capabilities(backend_of(s)).compute || !code.floating { return false; }
+    return vk_dispatch((*s.device).state as *mut VkState,code,values as *mut u32,count);
 }

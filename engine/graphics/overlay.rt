@@ -1,3 +1,20 @@
+fn device_rect(d: *mut Device,x: i32,y: i32,w: i32,h: i32,rgb: u32) {
+    if w <= 0 || h <= 0 { return; }
+    if !reserve_overlay(d,6) { return; }
+    let a = x as f64;
+    let b = y as f64;
+    let c = a + (w as f64);
+    let e = b + (h as f64);
+    let col = rgba(rgb,1.0);
+    point2(d,a,b,col);
+    point2(d,c,b,col);
+    point2(d,c,e,col);
+    point2(d,a,b,col);
+    point2(d,c,e,col);
+    point2(d,a,e,col);
+}
+
+
 // Interpolate radial falloff across concentric triangle strips.
 fn device_glow(d: *mut Device,cx: i32,cy: i32,radius: i32,rgb: u32,power: f64) {
     let x = cx as f64;
@@ -12,7 +29,7 @@ fn device_glow(d: *mut Device,cx: i32,cy: i32,radius: i32,rgb: u32,power: f64) {
         let outer = rgba(rgb,limit(q*q*q*power,0.0,1.0));
         let r = a*(radius as f64);
         let t = b*(radius as f64);
-        batch(d,0,384);
+        if !reserve_overlay(d,384) { return; }
         let mut i: i32 = 0;
         let mut u = 1.0;
         let mut v0 = 0.0;

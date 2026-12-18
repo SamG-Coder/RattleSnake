@@ -22,7 +22,7 @@ try {
     if ($LASTEXITCODE) { throw "Rattle compilation failed ($LASTEXITCODE)" }
     $flags = @('-mwindows')
     if ($Console) { $flags = @('-mconsole') }
-    & $compiler -x c -std=gnu17 -O3 -ffp-contract=fast -fno-strict-aliasing -fwrapv -fno-builtin -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-const-variable -Wno-parentheses-equality -Wno-unused-parameter -Wno-unused-value -Wno-sign-compare -Wno-missing-field-initializers '-Wl,--no-insert-timestamp' @flags out/windows.i -o "out/$Name.exe" -luser32 -lgdi32 -lopengl32 -lkernel32
+    & $compiler -x c -std=gnu17 -O3 -ffp-contract=fast -fno-strict-aliasing -fwrapv -fno-builtin -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-const-variable -Wno-parentheses-equality -Wno-unused-parameter -Wno-unused-value -Wno-sign-compare -Wno-missing-field-initializers '-Wl,--no-insert-timestamp' @flags out/windows.i -o "out/$Name.exe" -luser32 -lgdi32 -lopengl32 -lkernel32 "-L$env:VULKAN_SDK/Lib" -lvulkan-1
     if ($LASTEXITCODE) { throw "Win64 code generation failed ($LASTEXITCODE)" }
     Write-Host "Built $PSScriptRoot\out\$Name.exe"
 } finally { Pop-Location }

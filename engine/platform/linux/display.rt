@@ -7,7 +7,10 @@ unsafe extern "C" {
 }
 
 pub fn present(handle: usize,s: Surface) -> bool {
-    if hardware(s) { return finish_frame(s,false); }
+    if hardware(s) {
+        if !finish_frame(s,false) { return false; }
+        if capabilities(backend_of(s)).direct_present { return true; }
+    }
     unsafe {
         let w = *(handle as *mut NativeWindow);
         if w.width <= 0 || w.height <= 0 { return true; }

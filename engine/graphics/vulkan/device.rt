@@ -1,0 +1,200 @@
+// Vulkan 1.0. All queue work is synchronous. Mapped buffers require
+// HOST_VISIBLE | HOST_COHERENT. No target-specific Vulkan extensions.
+#[derive(Clone, Copy)]
+struct VkStorage { handle: usize,memory: usize,mapped: usize,size: usize }
+#[derive(Clone, Copy)]
+struct VkTarget { handle: usize,memory: usize,view: usize,w: i32,h: i32 }
+#[derive(Clone, Copy)]
+struct VkBindings { set_layout: usize,layout: usize,pool: usize,set: usize }
+
+#[derive(Clone, Copy)]
+struct VkState {
+    instance: usize,physical: usize,device: usize,queue: usize,pool: usize,cmd: usize,
+    props: *mut u8,mem: *mut u32,
+    compute: VkBindings,graphics: VkBindings,storage: VkStorage,
+    vertices: VkStorage,readback: VkStorage,upload: VkStorage,
+    target: VkTarget,depth: VkTarget,texture: VkTarget,
+    pass: usize,fb: usize,sampler: usize,
+    opaque: usize,transparent: usize,overlay: usize,
+    camera: Camera,draws: *mut u8,batches: usize,tw: i32,th: i32,
+    used: u32,mode: i32,failed: bool,active: bool,
+    clear: u32,pixels: *mut u32,source: *const u32,
+}
+
+fn vk_init(vk: *mut VkState,strict: bool) -> bool {
+    unsafe {
+        let app = VkApplicationInfo { sType: 0,pApplicationName: b"RattleSnake\0".as_ptr() as usize,
+            pEngineName: b"RattleSnake\0".as_ptr() as usize,apiVersion: 0x00400000 };
+        let info = VkInstanceCreateInfo { sType: 1,pApplicationInfo: (&app as usize) };
+        let result = vkCreateInstance(&info,0,&mut (*vk).instance);
+        if result != 0 { (*vk).mode = result; return false; }
+        (*vk).props = allocate_bytes(4096);
+        (*vk).mem = allocate_bytes(4096) as *mut u32;
+        if ((*vk).props as usize) == 0 || ((*vk).mem as usize) == 0 { return false; }
+        let devices = (*vk).mem as *mut usize;
+        let mut count: u32 = 512;
+        if vkEnumeratePhysicalDevices((*vk).instance,&mut count,devices as usize) != 0 { return false; }
+        let mut i: u32 = 0;
+        let mut best: i32 = -1;
+        while i < count {
+            let physical = *devices.add(i as usize);
+            vkGetPhysicalDeviceProperties(physical,(*vk).props as usize);
+            let kind = *((*vk).props as *const u32).add(4);
+            let mut score: i32 = 1;
+            if kind == 2 { score = 3; }
+            if kind == 1 { score = 2; }
+            if kind == 4 { score = 0; }
+            if score > best && (!strict || score > 0) {
+                (*vk).physical = physical;
+                best = score;
+            }
+            i += 1;
+        }
+        if best < 0 { return false; }
+        let physical = (*vk).physical;
+        vkGetPhysicalDeviceProperties(physical,(*vk).props as usize);
+        let queues = (*vk).mem as *mut VkQueueFamilyProperties;
+        count = 128;
+        vkGetPhysicalDeviceQueueFamilyProperties(physical,&mut count,queues as usize);
+        i = 0;
+        while i < count && ((*queues.add(i as usize)).queueFlags & 3) != 3 { i += 1; }
+        if i == count { return false; }
+        vkGetPhysicalDeviceMemoryProperties(physical,(*vk).mem as usize);
+        let priority: f32 = 1.0;
+        let queue = VkDeviceQueueCreateInfo { sType: 2,queueFamilyIndex: i,queueCount: 1,pQueuePriorities: (&priority as usize) };
+        let ci = VkDeviceCreateInfo { sType: 3,queueCreateInfoCount: 1,pQueueCreateInfos: (&queue as usize) };
+        if vkCreateDevice(physical,&ci,0,&mut (*vk).device) != 0 { return false; }
+        let dev = (*vk).device;
+        vkGetDeviceQueue(dev,i,0,&mut (*vk).queue);
+        let pool = VkCommandPoolCreateInfo { sType: 39,flags: 2,queueFamilyIndex: i };
+        if vkCreateCommandPool(dev,&pool,0,&mut (*vk).pool) != 0 { return false; }
+        let alloc = VkCommandBufferAllocateInfo { sType: 40,commandPool: (*vk).pool,commandBufferCount: 1 };
+        return vkAllocateCommandBuffers(dev,&alloc,&mut (*vk).cmd) == 0;
+    }
+}
+
+fn vk_memory(vk: *mut VkState,r: VkMemoryRequirements,flags: u32,output: *mut usize) -> bool {
+    unsafe {
+        let mut i: u32 = 0;
+        while i < *(*vk).mem {
+            let kind = *(*vk).mem.add((1+2*i) as usize);
+            if (kind & flags) == flags && ((r.memoryTypeBits >> i) & 1) != 0 {
+                let info = VkMemoryAllocateInfo { sType: 5,allocationSize: r.size,memoryTypeIndex: i };
+                return vkAllocateMemory((*vk).device,&info,0,output) == 0;
+            }
+            i += 1;
+        }
+    }
+    return false;
+}
+
+fn vk_drop_buffer(dev: usize,b: *mut VkStorage) {
+    unsafe {
+        if (*b).mapped != 0 { vkUnmapMemory(dev,(*b).memory); }
+        if (*b).handle != 0 { vkDestroyBuffer(dev,(*b).handle,0); }
+        if (*b).memory != 0 { vkFreeMemory(dev,(*b).memory,0); }
+        *b = VkStorage { handle: 0 };
+    }
+}
+
+fn vk_buffer(vk: *mut VkState,b: *mut VkStorage,size: usize,usage: u32) -> bool {
+    unsafe {
+        let dev = (*vk).device;
+        let info = VkBufferCreateInfo { sType: 12,size: size,usage: usage };
+        if vkCreateBuffer(dev,&info,0,&mut (*b).handle) != 0 { return false; }
+        let mut req = VkMemoryRequirements { size: 0 };
+        vkGetBufferMemoryRequirements(dev,(*b).handle,&mut req);
+        if !vk_memory(vk,req,6,&mut (*b).memory) { return false; }
+        if vkBindBufferMemory(dev,(*b).handle,(*b).memory,0) != 0 { return false; }
+        (*b).size = size;
+        return vkMapMemory(dev,(*b).memory,0,size,0,&mut (*b).mapped) == 0;
+    }
+}
+
+fn vk_bindings(dev: usize,b: *mut VkBindings,kind: u32,stage: u32) -> bool {
+    unsafe {
+        let binding = VkDescriptorSetLayoutBinding { descriptorType: kind,descriptorCount: 1,stageFlags: stage };
+        let desc = VkDescriptorSetLayoutCreateInfo { sType: 32,bindingCount: 1,pBindings: (&binding as usize) };
+        if vkCreateDescriptorSetLayout(dev,&desc,0,&mut (*b).set_layout) != 0 { return false; }
+        let layout = VkPipelineLayoutCreateInfo { sType: 30,setLayoutCount: 1,pSetLayouts: (&(*b).set_layout as usize) };
+        if vkCreatePipelineLayout(dev,&layout,0,&mut (*b).layout) != 0 { return false; }
+        let size = VkDescriptorPoolSize { kind: kind,descriptorCount: 1 };
+        let pool = VkDescriptorPoolCreateInfo { sType: 33,maxSets: 1,poolSizeCount: 1,pPoolSizes: (&size as usize) };
+        if vkCreateDescriptorPool(dev,&pool,0,&mut (*b).pool) != 0 { return false; }
+        let alloc = VkDescriptorSetAllocateInfo { sType: 34,descriptorPool: (*b).pool,descriptorSetCount: 1,
+            pSetLayouts: (&(*b).set_layout as usize) };
+        return vkAllocateDescriptorSets(dev,&alloc,&mut (*b).set) == 0;
+    }
+}
+
+fn vk_drop_bindings(dev: usize,b: VkBindings) {
+    unsafe {
+        if b.pool != 0 { vkDestroyDescriptorPool(dev,b.pool,0); }
+        if b.layout != 0 { vkDestroyPipelineLayout(dev,b.layout,0); }
+        if b.set_layout != 0 { vkDestroyDescriptorSetLayout(dev,b.set_layout,0); }
+    }
+}
+
+fn vk_record(cmd: usize) -> bool {
+    let begin = VkCommandBufferBeginInfo { sType: 42,flags: 1 };
+    unsafe { return vkResetCommandBuffer(cmd,0) == 0 && vkBeginCommandBuffer(cmd,&begin) == 0; }
+}
+
+fn vk_wait(cmd: usize,queue: usize,src: u32,access: u32) -> bool {
+    unsafe {
+        let memory = VkMemoryBarrier { sType: 46,srcAccessMask: access,dstAccessMask: 0x2000 };
+        vkCmdPipelineBarrier(cmd,src,0x4000,0,1,(&memory as usize),0,0,0,0);
+        let info = VkSubmitInfo { sType: 4,commandBufferCount: 1,pCommandBuffers: (&cmd as usize) };
+        return vkEndCommandBuffer(cmd) == 0 && vkQueueSubmit(queue,1,&info,0) == 0 && vkQueueWaitIdle(queue) == 0;
+    }
+}
+
+fn vk_module(dev: usize,code: GpuCode) -> usize {
+    if code.count == 0 { return 0; }
+    let info = VkShaderModuleCreateInfo { sType: 16,codeSize: code.count*4,pCode: code.words as usize };
+    let mut result: usize = 0;
+    unsafe { if vkCreateShaderModule(dev,&info,0,&mut result) != 0 { return 0; } }
+    return result;
+}
+
+fn vk_stage(module: usize,stage: u32) -> VkPipelineShaderStageCreateInfo {
+    return VkPipelineShaderStageCreateInfo { sType: 18,stage: stage,module: module,pName: b"main\0".as_ptr() as usize };
+}
+
+// The kernel ABI maps one invocation to one in-place element. Dispatch
+// exactly the requested range, including non-power-of-two lengths.
+fn vk_dispatch(vk: *mut VkState,code: GpuCode,values: *mut u32,count: usize) -> bool {
+    if code.stage != 5 || code.count == 0 || count == 0 || count > 65535 || (values as usize) == 0 { return false; }
+    unsafe {
+        if (*vk).active { return false; }
+        let dev = (*vk).device;
+        let cmd = (*vk).cmd;
+        let b = (*vk).compute;
+        let module = vk_module(dev,code);
+        if module == 0 { return false; }
+        let ci = VkComputePipelineCreateInfo { sType: 29,stage: vk_stage(module,32),layout: b.layout };
+        let mut pipe: usize = 0;
+        let result = vkCreateComputePipelines(dev,0,1,&ci,0,&mut pipe);
+        vkDestroyShaderModule(dev,module,0);
+        if result != 0 { return false; }
+        let target = (*vk).storage.mapped as *mut u32;
+        let mut i: usize = 0;
+        while i < count { *target.add(i) = *values.add(i); i += 1; }
+        let info = VkDescriptorBufferInfo { buffer: (*vk).storage.handle,range: count*4 };
+        let write = VkWriteDescriptorSet { sType: 35,dstSet: b.set,descriptorCount: 1,descriptorType: 7,pBufferInfo: (&info as usize) };
+        vkUpdateDescriptorSets(dev,1,&write,0,0);
+        let mut ok = vk_record(cmd);
+        if ok {
+            vkCmdBindPipeline(cmd,1,pipe);
+            vkCmdBindDescriptorSets(cmd,1,b.layout,0,1,&b.set,0,0);
+            vkCmdDispatch(cmd,count as u32,1,1);
+            ok = vk_wait(cmd,(*vk).queue,0x800,0x40);
+        }
+        vkDestroyPipeline(dev,pipe,0);
+        if ok {
+            i = 0;
+            while i < count { *values.add(i) = *target.add(i); i += 1; }
+        }
+        return ok;
+    }
+}

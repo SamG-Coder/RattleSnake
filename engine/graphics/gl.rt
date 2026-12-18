@@ -40,7 +40,7 @@ struct Matrix {
 }
 
 #[derive(Clone, Copy)]
-struct Device {
+struct GlState {
     context: Context, stream: *mut StreamPoint, used: i32, mode: i32,
     view_matrix: Matrix, near: f64, half_w: f64, half_h: f64,
     sample: i32, samples: i32, vx: i32, vy: i32, vw: i32, vh: i32,
@@ -52,14 +52,14 @@ fn identity() -> Matrix {
         i: 0.0,j: 0.0,k: 1.0,l: 0.0,m: 0.0,n: 0.0,o: 0.0,p: 1.0 };
 }
 
-fn new_device() -> Device {
-    return Device { context: empty_context(), stream: 0 as *mut StreamPoint, used: 0, mode: -1,
+fn new_gl() -> GlState {
+    return GlState { context: empty_context(), stream: 0 as *mut StreamPoint, used: 0, mode: -1,
         view_matrix: identity(), near: 0.0,half_w: 0.0,half_h: 0.0,
         sample: 0, samples: 1, vx: 0, vy: 0, vw: 0, vh: 0,
         width: 0,height: 0, texture: 0 as *const u32 };
 }
 
-fn submit(d: *mut Device) {
+fn submit(d: *mut GlState) {
     unsafe {
         if (*d).used == 0 { return; }
         glInterleavedArrays(0x2a29,0,(*d).stream as *const u8);
@@ -69,7 +69,7 @@ fn submit(d: *mut Device) {
 }
 
 // Bit 0 selects world space, bit 1 the texture, bit 2 depth writes.
-fn batch(d: *mut Device, mode: i32, count: i32) {
+fn batch(d: *mut GlState, mode: i32, count: i32) {
     unsafe {
         if (*d).used + count > 32768 { submit(d); }
         if (*d).mode == mode { return; }
@@ -104,35 +104,10 @@ fn batch(d: *mut Device, mode: i32, count: i32) {
     }
 }
 
-fn rgba(rgb: u32, opacity: f64) -> u32 {
-    return ((rgb & 255) << 16) | (rgb & 65280) | ((rgb >> 16) & 255)
-        | (((opacity*255.0+0.5) as u32) << 24);
-}
-
-fn emit(d: *mut Device,x: f64,y: f64,z: f64,u: f64,t: f64,color: u32) {
+fn emit(d: *mut GlState,x: f64,y: f64,z: f64,u: f64,t: f64,color: u32) {
     unsafe {
         *(*d).stream.add((*d).used as usize) = StreamPoint { u: u as f32,t: t as f32,
             rgba: color,x: x as f32,y: y as f32,z: z as f32 };
         (*d).used += 1;
     }
-}
-
-fn point2(d: *mut Device,x: f64,y: f64,color: u32) {
-    emit(d,x,y,0.0,0.0,0.0,color);
-}
-
-fn device_rect(d: *mut Device,x: i32,y: i32,w: i32,h: i32,rgb: u32) {
-    if w <= 0 || h <= 0 { return; }
-    batch(d,0,6);
-    let a = x as f64;
-    let b = y as f64;
-    let c = a + (w as f64);
-    let e = b + (h as f64);
-    let col = rgba(rgb,1.0);
-    point2(d,a,b,col);
-    point2(d,c,b,col);
-    point2(d,c,e,col);
-    point2(d,a,b,col);
-    point2(d,c,e,col);
-    point2(d,a,e,col);
 }

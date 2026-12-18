@@ -6,7 +6,7 @@ pub struct App {
     frame: i32,steps: i32,axis: f64,action: bool,reset: bool,held: bool,
 }
 
-pub fn application(title: *const u8,d: *mut Device,width: i32,height: i32) -> App {
+pub fn application_with(title: *const u8,d: *mut Device,width: i32,height: i32,needs: Requirements) -> App {
     let mut app = App { window: 0,screen: surface(width,height),timer: new_clock(),
         automated: option(b"--test\0".as_ptr()),quality: option(b"--aa\0".as_ptr()),
         frame: 0,steps: 0,axis: 0.0,action: false,reset: false,held: false };
@@ -15,7 +15,7 @@ pub fn application(title: *const u8,d: *mut Device,width: i32,height: i32) -> Ap
         app.window = open_window(title,width,height);
         if app.window == 0 { release(&mut app.screen); return app; }
     }
-    if !start_graphics(d,app.window,&mut app.screen,option(b"--software\0".as_ptr()),option(b"--gpu\0".as_ptr())) {
+    if !select_graphics(d,app.window,&mut app.screen,option(b"--software\0".as_ptr()),option(b"--gpu\0".as_ptr()),needs) {
         if app.window != 0 { close_window(app.window); }
         release(&mut app.screen);
         app.window = 0;
@@ -24,6 +24,10 @@ pub fn application(title: *const u8,d: *mut Device,width: i32,height: i32) -> Ap
     if !app.automated { show_window(app.window); }
     app.timer = new_clock();
     return app;
+}
+
+pub fn application(title: *const u8,d: *mut Device,width: i32,height: i32) -> App {
+    return application_with(title,d,width,height,Requirements { shaders: false,compute: false });
 }
 
 pub fn next_frame(a: *mut App) -> bool {

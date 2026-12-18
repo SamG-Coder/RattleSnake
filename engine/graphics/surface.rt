@@ -70,3 +70,4 @@ pub fn clear(s: Surface, rgb: u32) {
         }
     }
 }
+fn hardware(s: Surface) -> bool { return (s.device as usize) != 0; }

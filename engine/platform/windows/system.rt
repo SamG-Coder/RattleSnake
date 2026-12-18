@@ -8,6 +8,9 @@ struct Event {
 }
 
 unsafe extern "C" {
+    fn fopen(name: *const u8,mode: *const u8) -> usize;
+    fn fread(data: *mut u8,size: usize,count: usize,file: usize) -> usize;
+    fn fclose(file: usize) -> i32;
     fn CreateWindowExA(ex: u32, class_name: *const u8, title: *const u8, style: u32,
         x: i32, y: i32, w: i32, h: i32, parent: usize, menu: usize, instance: usize, arg: usize) -> usize;
     fn ShowWindow(hwnd: usize, command: i32) -> i32;
