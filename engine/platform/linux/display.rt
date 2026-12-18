@@ -1,0 +1,38 @@
+unsafe extern "C" {
+    fn XDefaultGC(d: usize,screen: i32) -> usize;
+    fn XCreateImage(d: usize,visual: usize,depth: u32,format: i32,offset: i32,data: *mut u8,
+        w: u32,h: u32,pad: i32,stride: i32) -> usize;
+    fn XPutImage(d: usize,id: usize,gc: usize,image: usize,sx: i32,sy: i32,x: i32,y: i32,w: u32,h: u32) -> i32;
+    fn XDestroyImage(image: usize) -> i32;
+}
+
+pub fn present(handle: usize,s: Surface) -> bool {
+    if hardware(s) { return finish_frame(s,false); }
+    unsafe {
+        let w = *(handle as *mut NativeWindow);
+        if w.width <= 0 || w.height <= 0 { return true; }
+        if w.width > 8192 || w.height > 8192 { return false; }
+        let data = allocate_bytes((w.width*w.height*4) as usize) as *mut u32;
+        if (data as usize) == 0 { return false; }
+        let width = lesser(w.width,w.height*s.w/s.h);
+        let height = lesser(w.height,w.width*s.h/s.w);
+        let mut y: i32 = 0;
+        while y < height {
+            let mut x: i32 = 0;
+            while x < width {
+                let dst = (y+(w.height-height)/2)*w.width+x+(w.width-width)/2;
+                *data.add(dst as usize) = *s.pixels.add(((y*s.h/height)*s.w+x*s.w/width) as usize);
+                x += 1;
+            }
+            y += 1;
+        }
+        let image = XCreateImage(w.display,(*w.info).visual,(*w.info).depth as u32,2,0,
+            data as *mut u8,w.width as u32,w.height as u32,32,w.width*4);
+        if image == 0 { free_bytes(data as *mut u8); return false; }
+        XPutImage(w.display,w.id,XDefaultGC(w.display,(*w.info).screen),image,0,0,0,0,
+            w.width as u32,w.height as u32);
+        XDestroyImage(image);
+        XFlush(w.display);
+        return true;
+    }
+}

@@ -1,0 +1,46 @@
+fn hardware(s: Surface) -> bool { return (s.device as usize) != 0; }
+
+pub fn rect(s: Surface, x: i32, y: i32, width: i32, height: i32, rgb: u32) {
+    if hardware(s) {
+        device_rect(s.device,x,y,width,height,rgb);
+        return;
+    }
+    let mut j = greater(y, 0);
+    let right = lesser(s.w, x + width);
+    let bottom = lesser(s.h, y + height);
+    while j < bottom {
+        let mut i = greater(x, 0);
+        unsafe {
+            while i < right {
+                *s.pixels.add((j * s.w + i) as usize) = rgb;
+                i += 1;
+            }
+        }
+        j += 1;
+    }
+}
+
+pub fn glow(s: Surface, cx: i32, cy: i32, radius: i32, rgb: u32, power: f64) {
+    if radius < 1 || radius > 8192 { return; }
+    if hardware(s) {
+        device_glow(s.device,cx,cy,radius,rgb,power);
+        return;
+    }
+    let r2 = (radius * radius) as f64;
+    let mut y = greater(0, cy - radius);
+    while y < lesser(s.h, cy + radius) {
+        let mut x = greater(0, cx - radius);
+        while x < lesser(s.w, cx + radius) {
+            let d = ((x - cx) * (x - cx) + (y - cy) * (y - cy)) as f64;
+            if d < r2 {
+                let a = 1.0 - d / r2;
+                unsafe {
+                    let p = s.pixels.add((y * s.w + x) as usize);
+                    *p = tint(*p, rgb, a * a * a * power);
+                }
+            }
+            x += 1;
+        }
+        y += 1;
+    }
+}

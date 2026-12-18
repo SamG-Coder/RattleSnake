@@ -1,0 +1,179 @@
+// GLX and Xlib binding for the Linux desktop. Keep the visual and its
+// matching colormap alive until the last drawable has been destroyed.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VisualInfo { visual: usize,id: usize,screen: i32,depth: i32 }
+
+#[derive(Clone, Copy)]
+struct NativeWindow {
+    display: usize, id: usize, info: *mut VisualInfo, map: usize, quit: usize,
+    width: i32,height: i32, keys: *mut u8, event: *mut usize, focus: bool,
+}
+
+unsafe extern "C" {
+    fn XOpenDisplay(name: usize) -> usize;
+    fn XDefaultScreen(display: usize) -> i32;
+    fn XRootWindow(display: usize,screen: i32) -> usize;
+    fn XCreateColormap(display: usize,window: usize,visual: usize,alloc: i32) -> usize;
+    fn XCreateWindow(display: usize,parent: usize,x: i32,y: i32,w: u32,h: u32,border: u32,depth: i32,
+        kind: u32,visual: usize,mask: usize,attr: *const usize) -> usize;
+    fn XStoreName(display: usize,id: usize,text: *const u8) -> i32;
+    fn XSelectInput(display: usize,id: usize,mask: usize) -> i32;
+    fn XInternAtom(display: usize,name: *const u8,only: i32) -> usize;
+    fn XSetWMProtocols(display: usize,id: usize,atoms: *mut usize,count: i32) -> i32;
+    fn XMapWindow(display: usize,id: usize) -> i32;
+    fn XDestroyWindow(display: usize,id: usize) -> i32;
+    fn XFree(ptr: usize) -> i32;
+    fn XCloseDisplay(display: usize) -> i32;
+    fn XPending(display: usize) -> i32;
+    fn XNextEvent(display: usize,event: *mut usize) -> i32;
+    fn XKeysymToKeycode(display: usize,sym: usize) -> u8;
+    fn XQueryKeymap(display: usize,keys: *mut u8) -> i32;
+    fn XFlush(display: usize) -> i32;
+    fn glXChooseVisual(display: usize,screen: i32,attrs: *mut i32) -> *mut VisualInfo;
+    fn glXCreateContext(display: usize,info: *mut VisualInfo,share: usize,direct: i32) -> usize;
+    fn glXMakeCurrent(display: usize,window: usize,rc: usize) -> i32;
+    fn glXDestroyContext(display: usize,rc: usize);
+    fn glXSwapBuffers(display: usize,window: usize);
+}
+
+fn close_window(handle: usize) {
+    if handle == 0 { return; }
+    unsafe {
+        let w = *(handle as *mut NativeWindow);
+        if w.id != 0 { XDestroyWindow(w.display,w.id); }
+        if (w.info as usize) != 0 { XFree(w.info as usize); }
+        if w.display != 0 { XCloseDisplay(w.display); }
+        free_bytes(w.keys);
+        free_bytes(w.event as *mut u8);
+        free_bytes(handle as *mut u8);
+    }
+}
+
+fn open_window(title: *const u8,width: i32,height: i32) -> usize {
+    unsafe {
+        let native = allocate_bytes(128) as *mut NativeWindow;
+        let handle = native as usize;
+        if handle == 0 { return 0; }
+        let d = XOpenDisplay(0);
+        (*native).display = d;
+        (*native).event = allocate_bytes(256) as *mut usize;
+        (*native).keys = allocate_bytes(32);
+        if d == 0 || ((*native).event as usize) == 0 || ((*native).keys as usize) == 0 {
+            close_window(handle);
+            return 0;
+        }
+        let screen = XDefaultScreen(d);
+        let root_window = XRootWindow(d,screen);
+        let attrs = (*native).event as *mut i32;
+        *attrs = 4;
+        *attrs.add(1) = 5;
+        *attrs.add(2) = 12;
+        *attrs.add(3) = 24;
+        let info = glXChooseVisual(d,screen,attrs);
+        if (info as usize) == 0 { close_window(handle); return 0; }
+        (*native).info = info;
+        (*native).map = XCreateColormap(d,root_window,(*info).visual,0);
+        let props = (*native).event;
+        *props = 0;
+        *props.add(1) = 0;
+        *props.add(12) = (*native).map;
+        let id = XCreateWindow(d,root_window,0,0,width as u32,height as u32,0,(*info).depth,
+            1,(*info).visual,0x2008,props);
+        (*native).id = id;
+        (*native).width = width;
+        (*native).height = height;
+        (*native).focus = true;
+        XStoreName(d,id,title);
+        XSelectInput(d,id,0x220000);
+        (*native).quit = XInternAtom(d,b"WM_DELETE_WINDOW\0".as_ptr(),0);
+        XSetWMProtocols(d,id,&mut (*native).quit,1);
+        return handle;
+    }
+}
+
+fn show_window(handle: usize) {
+    unsafe {
+        let w = *(handle as *mut NativeWindow);
+        XMapWindow(w.display,w.id);
+        XFlush(w.display);
+    }
+}
+
+fn focused(handle: usize) -> bool { unsafe { return (*(handle as *mut NativeWindow)).focus; } }
+
+fn pump(handle: usize) -> bool {
+    unsafe {
+        let w = handle as *mut NativeWindow;
+        let d = (*w).display;
+        let e = (*w).event;
+        while XPending(d) > 0 {
+            XNextEvent(d,e);
+            let kind = *e as u32;
+            if kind == 33 && *e.add(7) == (*w).quit { return false; }
+            if kind == 9 { (*w).focus = true; }
+            if kind == 10 { (*w).focus = false; }
+            if kind == 22 {
+                (*w).width = *(e as *mut i32).add(14);
+                (*w).height = *(e as *mut i32).add(15);
+            }
+        }
+        XQueryKeymap(d,(*w).keys);
+        return true;
+    }
+}
+
+fn key_down(handle: usize,key: i32) -> bool {
+    unsafe {
+        let w = *(handle as *mut NativeWindow);
+        let mut sym = key as usize;
+        if key == 27 { sym = 0xff1b; }
+        if key >= 37 && key <= 40 { sym = 0xff51+((key-37) as usize); }
+        let code = XKeysymToKeycode(w.display,sym) as usize;
+        return code != 0 && (*w.keys.add(code/8) & (1 << (code%8))) != 0;
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Context { handle: usize, rc: usize, hidden: bool }
+
+fn empty_context() -> Context { return Context { handle: 0,rc: 0,hidden: false }; }
+fn context_valid(c: Context) -> bool { return c.rc != 0; }
+fn context_close(c: Context) {
+    if c.handle == 0 { return; }
+    unsafe {
+        let w = *(c.handle as *mut NativeWindow);
+        if c.rc != 0 {
+            glXMakeCurrent(w.display,0,0);
+            glXDestroyContext(w.display,c.rc);
+        }
+        if c.hidden { close_window(c.handle); }
+    }
+}
+fn context_open(window: usize,w: i32,h: i32) -> Context {
+    let mut c = Context { handle: window,rc: 0,hidden: window == 0 };
+    if c.hidden { c.handle = open_window(b"RattleSnake\0".as_ptr(),w,h); }
+    if c.handle == 0 { return empty_context(); }
+    unsafe {
+        let native = *(c.handle as *mut NativeWindow);
+        c.rc = glXCreateContext(native.display,native.info,0,1);
+        if c.rc == 0 || glXMakeCurrent(native.display,native.id,c.rc) == 0 {
+            context_close(c);
+            return empty_context();
+        }
+    }
+    return c;
+}
+fn context_size(c: Context) -> Rect {
+    unsafe {
+        let w = *(c.handle as *mut NativeWindow);
+        return Rect { left: 0,top: 0,right: w.width,bottom: w.height };
+    }
+}
+fn context_swap(c: Context) -> bool {
+    unsafe {
+        let w = *(c.handle as *mut NativeWindow);
+        glXSwapBuffers(w.display,w.id);
+        return true;
+    }
+}

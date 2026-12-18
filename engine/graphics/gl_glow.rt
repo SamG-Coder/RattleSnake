@@ -1,0 +1,34 @@
+// Interpolate radial falloff across concentric triangle strips.
+fn device_glow(d: *mut Device,cx: i32,cy: i32,radius: i32,rgb: u32,power: f64) {
+    let x = cx as f64;
+    let y = cy as f64;
+    let mut j: i32 = 0;
+    while j < 12 {
+        let a = (j as f64)/12.0;
+        let b = ((j+1) as f64)/12.0;
+        let p = 1.0-a*a;
+        let q = 1.0-b*b;
+        let inner = rgba(rgb,limit(p*p*p*power,0.0,1.0));
+        let outer = rgba(rgb,limit(q*q*q*power,0.0,1.0));
+        let r = a*(radius as f64);
+        let t = b*(radius as f64);
+        batch(d,0,384);
+        let mut i: i32 = 0;
+        let mut u = 1.0;
+        let mut v0 = 0.0;
+        while i < 64 {
+            let m = u*0.995184726672-v0*0.09801714033;
+            let n = v0*0.995184726672+u*0.09801714033;
+            point2(d,x+r*u,y+r*v0,inner);
+            point2(d,x+t*u,y+t*v0,outer);
+            point2(d,x+t*m,y+t*n,outer);
+            point2(d,x+r*u,y+r*v0,inner);
+            point2(d,x+t*m,y+t*n,outer);
+            point2(d,x+r*m,y+r*n,inner);
+            u = m;
+            v0 = n;
+            i += 1;
+        }
+        j += 1;
+    }
+}

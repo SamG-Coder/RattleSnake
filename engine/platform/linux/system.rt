@@ -1,0 +1,62 @@
+// Linux x86-64 services. No platform handles escape this module and GLX.
+#[derive(Clone, Copy)]
+struct Timespec { seconds: i64, nanos: i64 }
+
+unsafe extern "C" {
+    fn calloc(count: usize,bytes: usize) -> *mut u8;
+    fn free(data: *mut u8);
+    fn clock_gettime(clock: i32,value: *mut Timespec) -> i32;
+    fn usleep(micros: u32) -> i32;
+    fn fopen(name: *const u8,mode: *const u8) -> usize;
+    fn fwrite(data: *const u8,size: usize,count: usize,file: usize) -> usize;
+    fn fread(data: *mut u8,size: usize,count: usize,file: usize) -> usize;
+    fn fclose(file: usize) -> i32;
+    fn sin(x: f64) -> f64;
+    fn cos(x: f64) -> f64;
+    fn sqrt(x: f64) -> f64;
+    fn floor(x: f64) -> f64;
+}
+
+fn ticks() -> i64 {
+    let mut t = Timespec { seconds: 0,nanos: 0 };
+    unsafe { clock_gettime(1,&mut t); }
+    return t.seconds*1000000000+t.nanos;
+}
+fn frequency() -> i64 { return 1000000000; }
+fn sleep_ms(ms: u32) { unsafe { usleep(ms*1000); } }
+fn allocate_bytes(bytes: usize) -> *mut u8 { unsafe { return calloc(1,bytes); } }
+fn free_bytes(data: *mut u8) { unsafe { free(data); } }
+
+fn output_file(name: *const u8) -> isize {
+    unsafe {
+        let f = fopen(name,b"wb\0".as_ptr());
+        if f == 0 { return -1; }
+        return f as isize;
+    }
+}
+fn write_bytes(file: isize,data: *const u8,size: u32) -> bool {
+    unsafe { return fwrite(data,1,size as usize,file as usize) == (size as usize); }
+}
+fn close_file(file: isize) -> bool { unsafe { return fclose(file as usize) == 0; } }
+
+fn option(arg: *const u8) -> bool {
+    unsafe {
+        let f = fopen(b"/proc/self/cmdline\0".as_ptr(),b"rb\0".as_ptr());
+        if f == 0 { return false; }
+        let buf = allocate_bytes(8192);
+        if (buf as usize) == 0 { fclose(f); return false; }
+        let count = fread(buf,1,8192,f);
+        fclose(f);
+        let mut i: usize = 0;
+        let mut found = false;
+        while i < count {
+            let mut k: usize = 0;
+            while i+k < count && *arg.add(k) != 0 && *arg.add(k) == *buf.add(i+k) { k += 1; }
+            if i+k < count && *arg.add(k) == 0 && *buf.add(i+k) == 0 { found = true; break; }
+            while i < count && *buf.add(i) != 0 { i += 1; }
+            i += 1;
+        }
+        free_bytes(buf);
+        return found;
+    }
+}

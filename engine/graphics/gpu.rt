@@ -1,0 +1,72 @@
+// Render target API. Null device selects the scanline renderer.
+// A device is owned by the caller and outlives every copy of its target.
+fn starts_with(text: *const u8,prefix: *const u8) -> bool {
+    unsafe {
+        let mut i: usize = 0;
+        while *prefix.add(i) != 0 {
+            if *prefix.add(i) != *text.add(i) { return false; }
+            i += 1;
+        }
+        return true;
+    }
+}
+
+fn start_graphics(d: *mut Device, window: usize, target: *mut Surface, software: bool, strict: bool) -> bool {
+    if software { return !strict; }
+    unsafe {
+        if !device_open(d,window,(*target).w,(*target).h) { return !strict && !option(b"--gl\0".as_ptr()); }
+        let name = device_name();
+        if (name as usize) == 0 || (strict && (starts_with(name,b"llvmpipe\0".as_ptr())
+            || starts_with(name,b"softpipe\0".as_ptr()) || starts_with(name,b"Software Rasterizer\0".as_ptr()))) {
+            device_close(d);
+            return false;
+        }
+        (*target).device = d;
+        return true;
+    }
+}
+
+fn stop_graphics(s: *mut Surface) {
+    unsafe {
+        if hardware(*s) { device_close((*s).device); }
+        (*s).device = 0 as *mut Device;
+    }
+}
+
+fn begin_frame(s: Surface,cam: Camera,rgb: u32) {
+    if hardware(s) { device_begin(s.device,cam,rgb); }
+    else { clear(s,rgb); }
+}
+
+fn finish_frame(s: Surface,offscreen: bool) -> bool {
+    if !hardware(s) { return true; }
+    return device_end(s.device,offscreen);
+}
+
+fn read_frame(s: Surface) -> bool {
+    if !hardware(s) { return true; }
+    return device_read(s);
+}
+
+pub fn sample_count(s: Surface, quality: bool) -> i32 {
+    if quality && hardware(s) { return 4; }
+    return 1;
+}
+
+pub fn begin_sample(s: Surface,index: i32,count: i32) {
+    if hardware(s) {
+        unsafe {
+            (*s.device).sample = index;
+            (*s.device).samples = count;
+        }
+    }
+}
+
+pub fn end_sample(s: Surface) {
+    if hardware(s) { device_resolve(s.device); }
+}
+
+pub fn renderer_name(s: Surface) -> *const u8 {
+    if hardware(s) { return device_name(); }
+    return b"Software\0".as_ptr();
+}

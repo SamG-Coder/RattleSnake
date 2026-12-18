@@ -1,0 +1,13 @@
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Rect {
+    left: i32, top: i32, right: i32, bottom: i32,
+}
+
+// A negative height makes a top-down, uncompressed, 32-bit DIB.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Bitmap {
+    bytes: u32, width: i32, height: i32, planes: u16, bits: u16,
+    compression: u32, size: u32, rx: i32, ry: i32, used: u32, important: u32,
+}

@@ -1,0 +1,149 @@
+fn device_close(d: *mut Device) {
+    unsafe {
+        context_close((*d).context);
+        if ((*d).stream as usize) != 0 { free_bytes((*d).stream as *mut u8); }
+        *d = new_device();
+    }
+}
+
+fn device_open(d: *mut Device,window: usize,w: i32,h: i32) -> bool {
+    unsafe {
+        (*d).context = context_open(window,w,h);
+        if !context_valid((*d).context) { return false; }
+        (*d).stream = allocate_bytes(32768*24) as *mut StreamPoint;
+        if ((*d).stream as usize) == 0 { device_close(d); return false; }
+        (*d).width = w;
+        (*d).height = h;
+        glEnable(0x0be2);
+        glBlendFunc(0x0302,0x0303);
+        glBindTexture(0x0de1,1);
+        glTexParameteri(0x0de1,0x2800,0x2601);
+        // Auto-generate mip levels on upload and blend the two closest levels.
+        glTexParameteri(0x0de1,0x8191,1);
+        glTexParameteri(0x0de1,0x2801,0x2703);
+        glTexParameteri(0x0de1,0x2802,0x812f);
+        glTexParameteri(0x0de1,0x2803,0x812f);
+        if glGetError() != 0 { device_close(d); return false; }
+        let mut max_filter: i32 = 0;
+        glGetIntegerv(0x84ff,&mut max_filter);
+        if glGetError() == 0 && max_filter > 1 {
+            glTexParameteri(0x0de1,0x84fe,lesser(max_filter,16));
+        }
+        return true;
+    }
+}
+
+unsafe extern "C" {
+    fn glClearColor(r: f32,g: f32,b: f32,a: f32);
+}
+
+fn device_begin(d: *mut Device,cam: Camera,rgb: u32) {
+    unsafe {
+        let size = context_size((*d).context);
+        let w = lesser(size.right,size.bottom*(*d).width/(*d).height);
+        let h = lesser(size.bottom,size.right*(*d).height/(*d).width);
+        (*d).vx = (size.right-w)/2;
+        (*d).vy = (size.bottom-h)/2;
+        (*d).vw = w;
+        (*d).vh = h;
+        glViewport((*d).vx,(*d).vy,w,h);
+        glDepthMask(1);
+        glClearColor(((rgb>>16)&255) as f32/255.0,((rgb>>8)&255) as f32/255.0,(rgb&255) as f32/255.0,1.0);
+        glClear(0x4100);
+        (*d).mode = -1;
+        // A caller may modify or recycle a surface between frames.
+        (*d).texture = 0 as *const u32;
+        (*d).near = cam.near;
+        (*d).half_w = cam.cx*cam.near/cam.lens;
+        (*d).half_h = cam.cy*cam.near/cam.lens;
+        let x = cam.right;
+        let y = cam.up;
+        let z = scale(cam.forward,-1.0);
+        (*d).view_matrix = Matrix {
+            a: x.x,b: y.x,c: z.x,d: 0.0,
+            e: x.y,f: y.y,g: z.y,h: 0.0,
+            i: x.z,j: y.z,k: z.z,l: 0.0,
+            m: -dot(x,cam.eye),n: -dot(y,cam.eye),o: -dot(z,cam.eye),p: 1.0 };
+    }
+}
+
+fn device_triangle(d: *mut Device,a: Vertex,b: Vertex,c: Vertex,m: Paint) {
+    let mut mode: i32 = 1;
+    if m.write_depth { mode += 4; }
+    let mut col = rgba(m.color,limit(m.opacity,0.0,1.0));
+    if m.texture.w > 0 {
+        mode += 2;
+        col = rgba(0xffffff,limit(m.opacity,0.0,1.0));
+        unsafe {
+            if ((*d).texture as usize) != (m.texture.pixels as usize) {
+                submit(d);
+                glTexImage2D(0x0de1,0,0x1907,m.texture.w,m.texture.h,0,0x80e1,0x1401,m.texture.pixels);
+                (*d).texture = m.texture.pixels;
+            }
+        }
+    }
+    batch(d,mode,3);
+    emit(d,a.p.x,a.p.y,a.p.z,a.u,a.t,col);
+    emit(d,b.p.x,b.p.y,b.p.z,b.u,b.t,col);
+    emit(d,c.p.x,c.p.y,c.p.z,c.u,c.t,col);
+}
+
+fn device_end(d: *mut Device,offscreen: bool) -> bool {
+    submit(d);
+    unsafe {
+        if offscreen { glFinish(); }
+        if glGetError() != 0 { return false; }
+        if offscreen { return true; }
+        return context_swap((*d).context);
+    }
+}
+
+fn device_read(s: Surface) -> bool {
+    unsafe {
+        let tmp = s.depth as *mut u32;
+        glReadPixels(0,0,s.w,s.h,0x80e1,0x1401,tmp);
+        if glGetError() != 0 { return false; }
+        let mut y: i32 = 0;
+        while y < s.h {
+            let mut x: i32 = 0;
+            while x < s.w {
+                *s.pixels.add((y*s.w+x) as usize) = *tmp.add(((s.h-y-1)*s.w+x) as usize) & 0xffffff;
+                x += 1;
+            }
+            y += 1;
+        }
+        return true;
+    }
+}
+// Keep a running average in a second GPU texture. No CPU readback.
+fn device_resolve(d: *mut Device) {
+    unsafe {
+        let index = (*d).sample;
+        if (*d).samples == 1 || (*d).vw <= 0 || (*d).vh <= 0 { return; }
+        submit(d);
+        glBindTexture(0x0de1,2);
+        if index > 0 {
+            batch(d,2,6);
+            let w = (*d).width as f64;
+            let h = (*d).height as f64;
+            let color = rgba(0xffffff,(index as f64)/((index+1) as f64));
+            emit(d,0.0,0.0,0.0,0.0,1.0,color);
+            emit(d,w,0.0,0.0,1.0,1.0,color);
+            emit(d,w,h,0.0,1.0,0.0,color);
+            emit(d,0.0,0.0,0.0,0.0,1.0,color);
+            emit(d,w,h,0.0,1.0,0.0,color);
+            emit(d,0.0,h,0.0,0.0,0.0,color);
+            submit(d);
+        }
+        if index+1 < (*d).samples {
+            glTexParameteri(0x0de1,0x2801,0x2600);
+            glTexParameteri(0x0de1,0x2800,0x2600);
+            glCopyTexImage2D(0x0de1,0,0x1907,(*d).vx,(*d).vy,(*d).vw,(*d).vh,0);
+        }
+        glBindTexture(0x0de1,1);
+    }
+}
+
+fn device_name() -> *const u8 {
+    unsafe { return glGetString(0x1f01); }
+}

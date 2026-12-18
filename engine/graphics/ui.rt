@@ -1,0 +1,34 @@
+// Immediate mode UI. All measurements are logical canvas pixels.
+#[derive(Clone, Copy)]
+pub struct Bounds { x: i32, y: i32, width: i32, height: i32 }
+
+pub fn bounds(x: i32,y: i32,w: i32,h: i32) -> Bounds {
+    return Bounds { x: x,y: y,width: w,height: h };
+}
+
+pub fn contains(area: Bounds,x: i32,y: i32) -> bool {
+    return x >= area.x && y >= area.y && x < area.x+area.width && y < area.y+area.height;
+}
+
+pub fn panel(s: Surface,area: Bounds,fill: u32,accent: u32) {
+    rect(s,area.x,area.y,area.width,area.height,fill);
+    rect(s,area.x,area.y,lesser(4,area.width),area.height,accent);
+}
+
+pub fn meter(s: Surface,area: Bounds,value: f64,track: u32,fill: u32) {
+    let width = ((area.width as f64)*limit(value,0.0,1.0)+0.5) as i32;
+    rect(s,area.x,area.y,area.width,area.height,track);
+    rect(s,area.x,area.y,width,area.height,fill);
+}
+
+pub fn label(s: Surface,area: Bounds,text: *const u8,size: i32,ink: u32) {
+    if size <= 0 || area.height < size*7 { return; }
+    let mut i: i32 = 0;
+    let y = area.y+(area.height-size*7)/2;
+    unsafe {
+        while (i*6+5)*size <= area.width && *text.add(i as usize) != 0 {
+            letter(s,*text.add(i as usize),area.x+6*i*size,y,size,ink);
+            i += 1;
+        }
+    }
+}

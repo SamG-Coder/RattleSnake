@@ -1,0 +1,32 @@
+fn bitmap(s: Surface) -> Bitmap {
+    return Bitmap { bytes: 40, width: s.w, height: -s.h, planes: 1, bits: 32,
+        compression: 0, size: (s.w*s.h*4) as u32, rx: 0, ry: 0, used: 0, important: 0 };
+}
+
+pub fn snapshot(s: Surface, name: *const u8) -> bool {
+    if !read_frame(s) { return false; }
+    let file = output_file(name);
+    if file == -1 { return false; }
+    let magic: u16 = 0x4d42;
+    let size = (s.w*s.h*4) as u32;
+    let total: u32 = size + 54;
+    let zero: u32 = 0;
+    let offset: u32 = 54;
+    let info = bitmap(s);
+    let ok = write_bytes(file,(&magic as *const u16) as *const u8,2)
+        && write_bytes(file,(&total as *const u32) as *const u8,4)
+        && write_bytes(file,(&zero as *const u32) as *const u8,4)
+        && write_bytes(file,(&offset as *const u32) as *const u8,4)
+        && write_bytes(file,(&info as *const Bitmap) as *const u8,40)
+        && write_bytes(file,s.pixels as *const u8,size);
+    let closed = close_file(file);
+    return ok && closed;
+}
+
+fn save_bytes(name: *const u8, data: *const u8, bytes: u32) -> bool {
+    let file = output_file(name);
+    if file == -1 { return false; }
+    let ok = write_bytes(file,data,bytes);
+    let closed = close_file(file);
+    return ok && closed;
+}

@@ -1,0 +1,69 @@
+#[derive(Clone, Copy)]
+struct Particle { position: V3,velocity: V3,life: f64,color: u32 }
+
+#[derive(Clone, Copy)]
+pub struct Particles { data: *mut Particle,capacity: usize,next: usize }
+
+pub fn particles(count: usize) -> Particles {
+    let mut pool = Particles { data: 0 as *mut Particle,capacity: 0,next: 0 };
+    if count > 0 && count <= 1000000 {
+        pool.data = allocate_bytes(count*64) as *mut Particle;
+        if (pool.data as usize) != 0 { pool.capacity = count; }
+    }
+    return pool;
+}
+pub fn release_particles(p: *mut Particles) {
+    unsafe {
+        if (*p).capacity > 0 { free_bytes((*p).data as *mut u8); }
+        *p = particles(0);
+    }
+}
+
+pub fn burst(p: *mut Particles,origin: V3,velocity: V3,color: u32,amount: i32) {
+    unsafe {
+        if (*p).capacity == 0 { return; }
+        let mut i: i32 = 0;
+        while i < amount {
+            let a = ((*p).next as f64)*2.39996323;
+            let speed = 2.6+1.8*cos(a*7.7);
+            let u = v(cos(a),sin(a),sin(a*0.21));
+            *(*p).data.add((*p).next) = Particle { position: origin,
+                velocity: plus(velocity,scale(u,speed)),life: 0.52+0.18*cos(a*2.0),color: color };
+            (*p).next = ((*p).next+1)%(*p).capacity;
+            i += 1;
+        }
+    }
+}
+
+pub fn simulate_particles(p: Particles,dt: f64,gravity: V3) {
+    let mut i: usize = 0;
+    unsafe {
+        while i < p.capacity {
+            let q = p.data.add(i);
+            if (*q).life > 0.0 {
+                (*q).velocity = plus((*q).velocity,scale(gravity,dt));
+                (*q).position = plus((*q).position,scale((*q).velocity,dt));
+                (*q).life -= dt;
+            }
+            i += 1;
+        }
+    }
+}
+
+pub fn draw_particles(s: Surface,cam: Camera,p: Particles) {
+    let mut i: usize = 0;
+    unsafe {
+        while i < p.capacity {
+            let q = *p.data.add(i);
+            if q.life > 0.0 {
+                let trail = sub(q.position,scale(q.velocity,0.045));
+                let side = scale(unit(cross(q.velocity,cam.forward)),0.05*q.life);
+                let mut paint = solid(q.color);
+                paint.opacity = limit(q.life*3.0,0.0,1.0);
+                paint.write_depth = false;
+                quad(s,cam,sub(trail,side),plus(trail,side),plus(q.position,side),sub(q.position,side),paint);
+            }
+            i += 1;
+        }
+    }
+}

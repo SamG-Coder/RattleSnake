@@ -1,0 +1,36 @@
+// Sweep a moving box against a stationary box by intersecting three time
+// intervals. Relative displacement also works for two moving bodies.
+#[derive(Clone, Copy)]
+pub struct Sweep { hit: bool, enter: f64, exit: f64, normal: V3 }
+
+fn slab(hit: Sweep,p: f64,speed: f64,extent: f64,axis: V3) -> Sweep {
+    let mut h = hit;
+    if !h.hit { return h; }
+    if speed == 0.0 {
+        if p < -extent || p > extent { h.hit = false; }
+        return h;
+    }
+    let mut a = (-extent-p)/speed;
+    let mut b = (extent-p)/speed;
+    let mut n = scale(axis,-1.0);
+    if a > b { let t = a; a = b; b = t; n = axis; }
+    if a >= h.enter { h.enter = a; h.normal = n; }
+    if b < h.exit { h.exit = b; }
+    if h.enter > h.exit || h.exit <= 0.0 { h.hit = false; }
+    return h;
+}
+
+pub fn sweep_box(start: V3,delta: V3,half: V3,center: V3,other: V3) -> Sweep {
+    let p = sub(start,center);
+    let r = plus(half,other);
+    let h = Sweep { hit: true,enter: 0.0,exit: 1.0,normal: v(0.0,0.0,0.0) };
+    let x = slab(h,p.x,delta.x,r.x,v(1.0,0.0,0.0));
+    let y = slab(x,p.y,delta.y,r.y,v(0.0,1.0,0.0));
+    return slab(y,p.z,delta.z,r.z,v(0.0,0.0,1.0));
+}
+
+pub fn bounce(velocity: V3,normal: V3,elasticity: f64) -> V3 {
+    let speed = dot(velocity,normal);
+    if speed >= 0.0 { return velocity; }
+    return sub(velocity,scale(normal,(1.0+elasticity)*speed));
+}

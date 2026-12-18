@@ -1,0 +1,138 @@
+// Desktop OpenGL compatibility profile. The driver consumes interleaved
+// UV, RGBA8 and XYZ arrays. All transforms and depth tests run on the GPU.
+unsafe extern "C" {
+    fn glClear(mask: u32);
+    fn glEnable(cap: u32);
+    fn glDisable(cap: u32);
+    fn glViewport(x: i32,y: i32,w: i32,h: i32);
+    fn glMatrixMode(mode: u32);
+    fn glLoadIdentity();
+    fn glLoadMatrixd(matrix: *const f64);
+    fn glOrtho(l: f64,r: f64,b: f64,t: f64,n: f64,f: f64);
+    fn glFrustum(l: f64,r: f64,b: f64,t: f64,n: f64,f: f64);
+    fn glBlendFunc(src: u32,dst: u32);
+    fn glDepthMask(write: u8);
+    fn glBindTexture(target: u32,id: u32);
+    fn glTexParameteri(target: u32,key: u32,value: i32);
+    fn glTexImage2D(target: u32,level: i32,format: i32,w: i32,h: i32,border: i32,layout: u32,kind: u32,data: *const u32);
+    fn glReadPixels(x: i32,y: i32,w: i32,h: i32,layout: u32,kind: u32,data: *mut u32);
+    fn glInterleavedArrays(format: u32,stride: i32,data: *const u8);
+    fn glDrawArrays(mode: u32,start: i32,count: i32);
+    fn glFinish();
+    fn glGetError() -> u32;
+    fn glGetIntegerv(key: u32, value: *mut i32);
+    fn glTranslated(x: f64,y: f64,z: f64);
+    fn glCopyTexImage2D(target: u32,level: i32,format: u32,x: i32,y: i32,w: i32,h: i32,border: i32);
+    fn glGetString(key: u32) -> *const u8;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct StreamPoint { u: f32, t: f32, rgba: u32, x: f32, y: f32, z: f32 }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Matrix {
+    a: f64,b: f64,c: f64,d: f64,
+    e: f64,f: f64,g: f64,h: f64,
+    i: f64,j: f64,k: f64,l: f64,
+    m: f64,n: f64,o: f64,p: f64,
+}
+
+#[derive(Clone, Copy)]
+struct Device {
+    context: Context, stream: *mut StreamPoint, used: i32, mode: i32,
+    view_matrix: Matrix, near: f64, half_w: f64, half_h: f64,
+    sample: i32, samples: i32, vx: i32, vy: i32, vw: i32, vh: i32,
+    width: i32,height: i32, texture: *const u32,
+}
+
+fn identity() -> Matrix {
+    return Matrix { a: 1.0,b: 0.0,c: 0.0,d: 0.0,e: 0.0,f: 1.0,g: 0.0,h: 0.0,
+        i: 0.0,j: 0.0,k: 1.0,l: 0.0,m: 0.0,n: 0.0,o: 0.0,p: 1.0 };
+}
+
+fn new_device() -> Device {
+    return Device { context: empty_context(), stream: 0 as *mut StreamPoint, used: 0, mode: -1,
+        view_matrix: identity(), near: 0.0,half_w: 0.0,half_h: 0.0,
+        sample: 0, samples: 1, vx: 0, vy: 0, vw: 0, vh: 0,
+        width: 0,height: 0, texture: 0 as *const u32 };
+}
+
+fn submit(d: *mut Device) {
+    unsafe {
+        if (*d).used == 0 { return; }
+        glInterleavedArrays(0x2a29,0,(*d).stream as *const u8);
+        glDrawArrays(4,0,(*d).used);
+        (*d).used = 0;
+    }
+}
+
+// Bit 0 selects world space, bit 1 the texture, bit 2 depth writes.
+fn batch(d: *mut Device, mode: i32, count: i32) {
+    unsafe {
+        if (*d).used + count > 32768 { submit(d); }
+        if (*d).mode == mode { return; }
+        submit(d);
+        if (*d).mode < 0 || ((*d).mode & 1) != (mode & 1) {
+            glMatrixMode(0x1701);
+            glLoadIdentity();
+            if (mode & 1) == 0 {
+                glDisable(0x0b71);
+                glOrtho(0.0,(*d).width as f64,(*d).height as f64,0.0,-1.0,1.0);
+                glMatrixMode(0x1700);
+                glLoadIdentity();
+            } else {
+                glEnable(0x0b71);
+                // Rotated grid in subpixel units. Only the world is jittered.
+                if (*d).samples == 4 && (*d).vw > 0 && (*d).vh > 0 {
+                    let mut x = -0.375;
+                    let mut y = 0.125;
+                    if (*d).sample == 1 { x = 0.375; y = -0.125; }
+                    if (*d).sample == 2 { x = -0.125; y = -0.375; }
+                    if (*d).sample == 3 { x = 0.125; y = 0.375; }
+                    glTranslated(2.0*x/((*d).vw as f64),2.0*y/((*d).vh as f64),0.0);
+                }
+                glFrustum(-(*d).half_w,(*d).half_w,-(*d).half_h,(*d).half_h,(*d).near,800.0);
+                glMatrixMode(0x1700);
+                glLoadMatrixd(&(*d).view_matrix.a);
+            }
+        }
+        if (mode & 2) != 0 { glEnable(0x0de1); } else { glDisable(0x0de1); }
+        if (mode & 4) != 0 { glDepthMask(1); } else { glDepthMask(0); }
+        (*d).mode = mode;
+    }
+}
+
+fn rgba(rgb: u32, opacity: f64) -> u32 {
+    return ((rgb & 255) << 16) | (rgb & 65280) | ((rgb >> 16) & 255)
+        | (((opacity*255.0+0.5) as u32) << 24);
+}
+
+fn emit(d: *mut Device,x: f64,y: f64,z: f64,u: f64,t: f64,color: u32) {
+    unsafe {
+        *(*d).stream.add((*d).used as usize) = StreamPoint { u: u as f32,t: t as f32,
+            rgba: color,x: x as f32,y: y as f32,z: z as f32 };
+        (*d).used += 1;
+    }
+}
+
+fn point2(d: *mut Device,x: f64,y: f64,color: u32) {
+    emit(d,x,y,0.0,0.0,0.0,color);
+}
+
+fn device_rect(d: *mut Device,x: i32,y: i32,w: i32,h: i32,rgb: u32) {
+    if w <= 0 || h <= 0 { return; }
+    batch(d,0,6);
+    let a = x as f64;
+    let b = y as f64;
+    let c = a + (w as f64);
+    let e = b + (h as f64);
+    let col = rgba(rgb,1.0);
+    point2(d,a,b,col);
+    point2(d,c,b,col);
+    point2(d,c,e,col);
+    point2(d,a,b,col);
+    point2(d,c,e,col);
+    point2(d,a,e,col);
+}

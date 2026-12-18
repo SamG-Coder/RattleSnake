@@ -1,0 +1,137 @@
+// Exercise the same public commands against either renderer.
+fn test_frame(s: Surface,image: Surface,frame: i32) -> bool {
+    let camera = look_at(s,v(0.0,0.0,0.0),v(0.0,0.0,1.0),180.0);
+    begin_frame(s,camera,0x101628);
+    let mut material = solid(0xffffff);
+    material.texture = image;
+    quad(s,camera,v(-0.5,-0.5,2.0),v(0.5,-0.5,2.0),
+        v(0.5,0.5,2.0),v(-0.5,0.5,2.0),material);
+    face(s,camera,v(-3.0,-2.0,4.0),v(3.0,-2.0,4.0),v(0.0,3.0,4.0),0x4853aa);
+    let mut glass = solid(0xffffff);
+    glass.opacity = 0.5;
+    glass.write_depth = false;
+    face(s,camera,v(-0.6,-0.2,1.0),v(-0.3,-0.2,1.0),v(-0.45,0.2,1.0),0x000000);
+    triangle(s,camera,vertex(v(-0.6,-0.2,0.9),0.0,0.0),vertex(v(-0.3,-0.2,0.9),0.0,0.0),
+        vertex(v(-0.45,0.2,0.9),0.0,0.0),glass);
+    glow(s,270,48,22,0xff8940,1.0);
+    panel(s,bounds(8,8,143,22),0x242c3d,0xff8751);
+    label(s,bounds(18,8,128,22),b"RATTLESNAKE\0".as_ptr(),1,0xffffff);
+    meter(s,bounds(8,164,304,8),(frame as f64)/479.0,0x242c3d,0x49e8c1);
+    return finish_frame(s,true);
+}
+
+fn validate_frame(s: Surface) -> i32 {
+    if !read_frame(s) { return 30; }
+    unsafe {
+        if *s.pixels.add(90*320+160) != 0x22be77 { return 31; }
+        if *s.pixels.add(10*320+9) != 0xff8751 { return 32; }
+        if *s.pixels.add(166*320+310) != 0x49e8c1 { return 33; }
+        let gray = *s.pixels.add(90*320+70);
+        if gray != 0x7f7f7f && gray != 0x808080 { return 34; }
+        if *s.pixels.add(48*320+270) < 0xe00000 { return 35; }
+    }
+    return 0;
+}
+
+fn exercise(s: Surface,image: Surface,times: *mut i64) -> i32 {
+    let mut frame: i32 = 0;
+    unsafe {
+        if option(b"--info\0".as_ptr()) {
+            let name = renderer_name(s);
+            let mut len: usize = 0;
+            while *name.add(len) != 0 { len += 1; }
+            if !save_bytes(b"renderer.txt\0".as_ptr(),name,len as u32) { return 40; }
+        }
+        *times = frequency();
+        while frame < 480 {
+            let start = ticks();
+            if !test_frame(s,image,frame) { return 25; }
+            *times.add((frame+1) as usize) = ticks()-start;
+            frame += 1;
+        }
+        let result = validate_frame(s);
+        if result != 0 { return result; }
+        if option(b"--bench\0".as_ptr()) && !save_bytes(b"timings.bin\0".as_ptr(),times as *const u8,3848) { return 26; }
+        if option(b"--capture\0".as_ptr()) && !snapshot(s,b"renderer.bmp\0".as_ptr()) { return 27; }
+    }
+    return 0;
+}
+
+fn test_runtime() -> i32 {
+    let z = v(0.0,0.0,0.0);
+    let h = v(0.5,0.5,0.5);
+    let move_by = v(12.0,0.0,0.0);
+    let impact = sweep_box(v(-4.0,0.0,0.0),move_by,h,z,h);
+    if !impact.hit || impact.enter != 0.25 || impact.normal.x != -1.0 { return 41; }
+    if bounce(move_by,impact.normal,0.5).x != -6.0 { return 42; }
+    if sweep_box(v(-4.0,1.2,0.0),move_by,h,z,h).hit { return 43; }
+    if sweep_box(v(1.0,0.0,0.0),move_by,h,z,h).hit { return 44; }
+    let mut clock = Clock { last: 0,frequency: 1200,phase: 0 };
+    if advance(&mut clock,1200) != 12 || advance(&mut clock,1201) != 0 { return 45; }
+    let mut w = world(2);
+    let t = pose(v(1.0,2.0,3.0),0.0,0.0);
+    let p = spawn(w,none_entity(),t,h,0,0.0);
+    let child = spawn(w,p,t,h,0,0.0);
+    let full = spawn(w,p,t,h,0,0.0);
+    let ok = alive(w,p) && alive(w,child) && !alive(w,full) && compose(t,t).origin.z == 6.0;
+    despawn(w,p);
+    let replacement = spawn(w,none_entity(),t,h,0,0.0);
+    let reused = alive(w,replacement) && !alive(w,p) && !alive(w,child) && !set_pose(w,p,t);
+    release_world(&mut w);
+    if !ok || !reused || w.capacity != 0 { return 46; }
+    let mut pool = particles(2);
+    burst(&mut pool,z,z,0xffffff,5);
+    simulate_particles(pool,1.0,z);
+    let wrapped = pool.next == 1;
+    release_particles(&mut pool);
+    if !wrapped { return 47; }
+    let a = bounds(0,0,12,12);
+    if !contains(a,11,11) || contains(a,12,11) { return 48; }
+    return 0;
+}
+
+// Exercise the platform swap and event paths without displaying a window.
+fn test_window() -> i32 {
+    let w = open_window(b"Renderer test\0".as_ptr(),320,180);
+    if w == 0 { return 50; }
+    let mut s = surface(320,180);
+    let mut d = new_device();
+    let mut code: i32 = 51;
+    if start_graphics(&mut d,w,&mut s,option(b"--software\0".as_ptr()),option(b"--gpu\0".as_ptr())) {
+        let cam = look_at(s,v(0.0,0.0,0.0),v(0.0,0.0,1.0),180.0);
+        begin_frame(s,cam,0x111111);
+        let mut i: i32 = 0;
+        while i < 6000 {
+            rect(s,i%320,i%180,3,3,0x87ffee);
+            i += 1;
+        }
+        if pump(w) && present(w,s) { code = 0; }
+        stop_graphics(&mut s);
+    }
+    release(&mut s);
+    close_window(w);
+    return code;
+}
+
+fn main() -> i32 {
+    let runtime = test_runtime();
+    if runtime != 0 { return runtime; }
+    if option(b"--window-test\0".as_ptr()) { return test_window(); }
+    let mut s = surface(320,180);
+    let mut image = surface(8,8);
+    let mut device = new_device();
+    let times = allocate_bytes(3848);
+    let mut result: i32 = 3;
+    if (times as usize) != 0 && s.w > 0 && image.w > 0 {
+        clear(image,0x22be77);
+        result = 23;
+        if start_graphics(&mut device,0,&mut s,option(b"--software\0".as_ptr()),option(b"--gpu\0".as_ptr())) {
+            result = exercise(s,image,times as *mut i64);
+            stop_graphics(&mut s);
+        }
+    }
+    if (times as usize) != 0 { free_bytes(times); }
+    release(&mut image);
+    release(&mut s);
+    return result;
+}

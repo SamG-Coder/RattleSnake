@@ -2,23 +2,9 @@
 // Win32 handles are one machine word. No C or Rust host provides the game loop.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Rect {
-    left: i32, top: i32, right: i32, bottom: i32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
 struct Event {
     window: usize, kind: u32, wp: usize, lp: isize,
     time: u32, x: i32, y: i32, reserved: u32,
-}
-
-// A negative height makes a top-down, uncompressed, 32-bit DIB.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Bitmap {
-    bytes: u32, width: i32, height: i32, planes: u16, bits: u16,
-    compression: u32, size: u32, rx: i32, ry: i32, used: u32, important: u32,
 }
 
 unsafe extern "C" {
@@ -70,7 +56,7 @@ fn frequency() -> i64 {
     return n;
 }
 
-fn pressed(key: i32) -> bool {
+fn key_down(handle: usize,key: i32) -> bool {
     unsafe { return GetAsyncKeyState(key) < 0; }
 }
 
@@ -83,5 +69,42 @@ fn pump(hwnd: usize) -> bool {
             DispatchMessageA(&e);
         }
         return IsWindow(hwnd) != 0;
+    }
+}
+
+fn allocate_bytes(bytes: usize) -> *mut u8 {
+    unsafe { return HeapAlloc(GetProcessHeap(),8,bytes); }
+}
+fn free_bytes(data: *mut u8) {
+    unsafe { HeapFree(GetProcessHeap(),0,data); }
+}
+fn show_window(window: usize) { unsafe { ShowWindow(window,5); } }
+fn close_window(window: usize) { unsafe { DestroyWindow(window); } }
+fn focused(window: usize) -> bool { unsafe { return GetForegroundWindow() == window; } }
+fn sleep_ms(ms: u32) { unsafe { Sleep(ms); } }
+fn close_file(file: isize) -> bool { unsafe { return CloseHandle(file) != 0; } }
+fn write_bytes(file: isize, data: *const u8, size: u32) -> bool {
+    let mut n: u32 = 0;
+    unsafe { return WriteFile(file,data,size,&mut n,0) != 0 && n == size; }
+}
+
+fn output_file(name: *const u8) -> isize {
+    unsafe { return CreateFileA(name,0x40000000,0,0,2,0,0); }
+}
+
+fn option(arg: *const u8) -> bool {
+    unsafe {
+        let text = GetCommandLineA();
+        let mut i: usize = 0;
+        while *text.add(i) != 0 {
+            if *text.add(i) == 32 {
+                let mut k: usize = 0;
+                while *arg.add(k) != 0 && *arg.add(k) == *text.add(i+1+k) { k += 1; }
+                let next = *text.add(i+1+k);
+                if *arg.add(k) == 0 && (next == 0 || next == 32) { return true; }
+            }
+            i += 1;
+        }
+        return false;
     }
 }

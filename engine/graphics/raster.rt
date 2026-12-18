@@ -9,7 +9,7 @@ pub struct Paint {
 }
 
 pub fn solid(rgb: u32) -> Paint {
-    let empty = Surface { pixels: 0 as *mut u32, depth: 0 as *mut f32, w: 0, h: 0 };
+    let empty = Surface { device: 0 as *mut Device, pixels: 0 as *mut u32, depth: 0 as *mut f32, w: 0, h: 0 };
     return Paint { color: rgb, texture: empty, opacity: 1.0, write_depth: true };
 }
 

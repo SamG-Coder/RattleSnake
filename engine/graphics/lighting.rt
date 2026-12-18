@@ -1,0 +1,74 @@
+#[derive(Clone, Copy)]
+pub struct Lighting {
+    sun: V3, lamp: V3, color: u32, range: f64, fog: u32, distance: f64,
+}
+
+pub fn lighting(lamp: V3,color: u32,range: f64,fog: u32,distance: f64) -> Lighting {
+    return Lighting { sun: unit(v(-0.42,0.83,-0.48)),lamp: lamp,color: color,
+        range: range,fog: fog,distance: distance };
+}
+
+pub fn pose(origin: V3,yaw: f64,roll: f64) -> Transform {
+    unsafe {
+        let r = v(cos(yaw),0.0,-sin(yaw));
+        let u = v(0.0,1.0,0.0);
+        return Transform { origin: origin,right: plus(scale(r,cos(roll)),scale(u,sin(roll))),
+            up: sub(scale(u,cos(roll)),scale(r,sin(roll))),axis: v(sin(yaw),0.0,cos(yaw)) };
+    }
+}
+
+fn rotate_by(t: Transform,p: V3) -> V3 {
+    return plus(scale(t.right,p.x),plus(scale(t.up,p.y),scale(t.axis,p.z)));
+}
+
+pub fn compose(parent: Transform,child: Transform) -> Transform {
+    return Transform { origin: transform(parent,child.origin),right: rotate_by(parent,child.right),
+        up: rotate_by(parent,child.up),axis: rotate_by(parent,child.axis) };
+}
+
+fn shade(light: Lighting,cam: Camera,point: V3,n: V3,base: u32,emission: f64) -> u32 {
+    let eye = sub(cam.eye,point);
+    let ray = sub(light.lamp,point);
+    let diffuse = limit(dot(n,light.sun),0.0,1.0);
+    let mut col = tint(0x080b21,base,0.38+0.62*diffuse);
+    let half = unit(plus(unit(eye),light.sun));
+    let spec = limit(dot(n,half),0.0,1.0);
+    let q = spec*spec*spec*spec;
+    col = tint(col,0xfff6ee,q*q*q*q*0.45);
+    if light.range > 0.0 {
+        let k = limit(1.0-dot(ray,ray)/(light.range*light.range),0.0,1.0);
+        col = tint(col,light.color,k*k*limit(dot(unit(ray),n),0.0,1.0)*0.85);
+    }
+    col = tint(col,base,emission);
+    if light.distance > 0.0 {
+        let f = limit(-dot(eye,cam.forward)/light.distance,0.0,1.0);
+        col = tint(col,light.fog,f*f);
+    }
+    return col;
+}
+
+// Select the visible side of each pair before submitting triangles.
+fn box_side(s: Surface,cam: Camera,l: Lighting,o: V3,normal: V3,extent: f64,a: V3,b: V3,rgb: u32,e: f64) {
+    let side = dot(normal,sub(cam.eye,o));
+    let mut n = normal;
+    if side < -extent { n = scale(n,-1.0); }
+    else { if side <= extent { return; } }
+    let p = plus(o,scale(n,extent));
+    let col = shade(l,cam,p,n,rgb,e);
+    quad(s,cam,sub(sub(p,a),b),sub(plus(p,a),b),plus(plus(p,a),b),plus(sub(p,a),b),solid(col));
+}
+
+pub fn box3(s: Surface,cam: Camera,l: Lighting,t: Transform,h: V3,rgb: u32,e: f64) {
+    let p = view(cam,t.origin);
+    let radius = h.x+h.y+h.z;
+    if p.z+radius < cam.near { return; }
+    let xmax = (p.z+radius)*cam.cx/cam.lens+radius;
+    let ymax = (p.z+radius)*cam.cy/cam.lens+radius;
+    if p.x < -xmax || p.x > xmax || p.y < -ymax || p.y > ymax { return; }
+    let a = scale(t.right,h.x);
+    let b = scale(t.up,h.y);
+    let c = scale(t.axis,h.z);
+    box_side(s,cam,l,t.origin,t.right,h.x,b,c,rgb,e);
+    box_side(s,cam,l,t.origin,t.up,h.y,c,a,rgb,e);
+    box_side(s,cam,l,t.origin,t.axis,h.z,a,b,rgb,e);
+}

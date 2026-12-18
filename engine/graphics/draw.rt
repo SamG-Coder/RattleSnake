@@ -1,6 +1,10 @@
 // Clip the near plane in camera space, before perspective division.
 // Sort by depth so the three non-empty cases are contiguous.
 pub fn triangle(s: Surface, cam: Camera, va: Vertex, vb: Vertex, vc: Vertex, m: Paint) {
+    if hardware(s) {
+        device_triangle(s.device,va,vb,vc,m);
+        return;
+    }
     let mut a = vertex(view(cam,va.p), va.u, va.t);
     let mut b = vertex(view(cam,vb.p), vb.u, vb.t);
     let mut c = vertex(view(cam,vc.p), vc.u, vc.t);

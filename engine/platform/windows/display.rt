@@ -1,0 +1,37 @@
+fn open_window(title: *const u8,width: i32,height: i32) -> usize {
+    unsafe {
+        SetProcessDPIAware();
+        let w = lesser(width+16,GetSystemMetrics(0) - 60);
+        let h = lesser(height+39,GetSystemMetrics(1) - 90);
+        // A system window class supplies the default window procedure.
+        return CreateWindowExA(0,b"STATIC\0".as_ptr(),title,
+            0x00cf0000,(GetSystemMetrics(0)-w)/2,(GetSystemMetrics(1)-h)/2,w,h,0,0,0,0);
+    }
+}
+
+pub fn present(hwnd: usize, s: Surface) -> bool {
+    if hardware(s) { return finish_frame(s,false); }
+    let mut area = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+    unsafe {
+        if GetClientRect(hwnd,&mut area) == 0 { return false; }
+        let w = lesser(area.right,area.bottom*s.w/s.h);
+        let h = lesser(area.bottom,area.right*s.h/s.w);
+        if w <= 0 || h <= 0 { return true; }
+        let x = (area.right-w)/2;
+        let y = (area.bottom-h)/2;
+        let dc = GetDC(hwnd);
+        if dc == 0 { return false; }
+        if area.right > w {
+            PatBlt(dc,0,0,x,h,0x42);
+            PatBlt(dc,x+w,0,area.right-x-w,h,0x42);
+        }
+        if area.bottom > h {
+            PatBlt(dc,0,0,area.right,y,0x42);
+            PatBlt(dc,0,y+h,area.right,area.bottom-y-h,0x42);
+        }
+        let info = bitmap(s);
+        let rows = StretchDIBits(dc,x,y,w,h,0,0,s.w,s.h,s.pixels,&info,0,0x00cc0020);
+        ReleaseDC(hwnd,dc);
+        return rows > 0;
+    }
+}

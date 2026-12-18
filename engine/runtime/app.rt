@@ -1,0 +1,68 @@
+// One window and one graphics context per application. The caller owns
+// the Device storage and keeps it stable until shutdown.
+#[derive(Clone, Copy)]
+pub struct App {
+    window: usize,screen: Surface,timer: Clock,automated: bool,quality: bool,
+    frame: i32,steps: i32,axis: f64,action: bool,reset: bool,held: bool,
+}
+
+pub fn application(title: *const u8,d: *mut Device,width: i32,height: i32) -> App {
+    let mut app = App { window: 0,screen: surface(width,height),timer: new_clock(),
+        automated: option(b"--test\0".as_ptr()),quality: option(b"--aa\0".as_ptr()),
+        frame: 0,steps: 0,axis: 0.0,action: false,reset: false,held: false };
+    if app.screen.w == 0 { return app; }
+    if !app.automated {
+        app.window = open_window(title,width,height);
+        if app.window == 0 { release(&mut app.screen); return app; }
+    }
+    if !start_graphics(d,app.window,&mut app.screen,option(b"--software\0".as_ptr()),option(b"--gpu\0".as_ptr())) {
+        if app.window != 0 { close_window(app.window); }
+        release(&mut app.screen);
+        app.window = 0;
+        return app;
+    }
+    if !app.automated { show_window(app.window); }
+    app.timer = new_clock();
+    return app;
+}
+
+pub fn next_frame(a: *mut App) -> bool {
+    unsafe {
+        if (*a).screen.w == 0 { return false; }
+        if (*a).automated {
+            (*a).steps = 6;
+            (*a).frame += 1;
+            return (*a).frame <= 240;
+        }
+        let w = (*a).window;
+        while pump(w) {
+            if !focused(w) { sleep_ms(30); (*a).timer = new_clock(); continue; }
+            if key_down(w,27) { return false; }
+            (*a).steps = advance(&mut (*a).timer,ticks());
+            if (*a).steps == 0 { sleep_ms(1); continue; }
+            let left = key_down(w,65) || key_down(w,37);
+            let right = key_down(w,68) || key_down(w,39);
+            (*a).axis = ((right as i32) as f64)-((left as i32) as f64);
+            let down = key_down(w,32);
+            (*a).action = down && !(*a).held;
+            (*a).held = down;
+            (*a).reset = key_down(w,82);
+            (*a).frame += 1;
+            return true;
+        }
+    }
+    return false;
+}
+
+pub fn display_frame(a: App) -> bool {
+    if a.automated { return finish_frame(a.screen,true); }
+    return present(a.window,a.screen);
+}
+
+pub fn close_application(a: *mut App) {
+    unsafe {
+        stop_graphics(&mut (*a).screen);
+        release(&mut (*a).screen);
+        if (*a).window != 0 { close_window((*a).window); (*a).window = 0; }
+    }
+}

@@ -1,0 +1,94 @@
+// Parent slots always precede children, so resolving transforms is a single
+// linear pass. A generation prevents stale handles from addressing reused slots.
+#[derive(Clone, Copy)]
+pub struct Entity { slot: i32, generation: u32 }
+
+#[derive(Clone, Copy)]
+pub struct Node {
+    active: bool, generation: u32,parent: Entity,
+    local: Transform,global: Transform,half: V3,color: u32,emission: f64,
+}
+
+#[derive(Clone, Copy)]
+pub struct World { nodes: *mut Node,capacity: i32 }
+
+pub fn none_entity() -> Entity { return Entity { slot: -1,generation: 0 }; }
+pub fn world(capacity: i32) -> World {
+    let mut w = World { nodes: 0 as *mut Node,capacity: 0 };
+    if capacity > 0 && capacity <= 1000000 {
+        w.nodes = allocate_bytes((capacity as usize)*256) as *mut Node;
+        if (w.nodes as usize) != 0 { w.capacity = capacity; }
+    }
+    return w;
+}
+
+pub fn release_world(w: *mut World) {
+    unsafe {
+        if (*w).capacity > 0 { free_bytes((*w).nodes as *mut u8); }
+        (*w).nodes = 0 as *mut Node;
+        (*w).capacity = 0;
+    }
+}
+
+pub fn alive(w: World,id: Entity) -> bool {
+    if id.slot < 0 || id.slot >= w.capacity { return false; }
+    unsafe {
+        let n = w.nodes.add(id.slot as usize);
+        return (*n).active && (*n).generation == id.generation;
+    }
+}
+
+pub fn spawn(w: World,parent: Entity,t: Transform,half: V3,color: u32,emission: f64) -> Entity {
+    if parent.slot != -1 && !alive(w,parent) { return none_entity(); }
+    let mut i = parent.slot+1;
+    unsafe {
+        while i < w.capacity {
+            let n = w.nodes.add(i as usize);
+            if !(*n).active {
+                let id = Entity { slot: i,generation: (*n).generation+1 };
+                *n = Node { active: true,generation: id.generation,parent: parent,local: t,
+                    global: t,half: half,color: color,emission: emission };
+                return id;
+            }
+            i += 1;
+        }
+    }
+    return none_entity();
+}
+
+pub fn set_pose(w: World,id: Entity,t: Transform) -> bool {
+    if !alive(w,id) { return false; }
+    unsafe { (*w.nodes.add(id.slot as usize)).local = t; }
+    return true;
+}
+
+pub fn despawn(w: World,id: Entity) {
+    if !alive(w,id) { return; }
+    unsafe {
+        (*w.nodes.add(id.slot as usize)).active = false;
+        let mut i = id.slot+1;
+        while i < w.capacity {
+            let n = w.nodes.add(i as usize);
+            if (*n).active && (*n).parent.slot >= 0 && !alive(w,(*n).parent) { (*n).active = false; }
+            i += 1;
+        }
+    }
+}
+
+pub fn render_world(s: Surface,cam: Camera,l: Lighting,w: World) {
+    let mut i: i32 = 0;
+    unsafe {
+        while i < w.capacity {
+            let n = w.nodes.add(i as usize);
+            if (*n).active {
+                (*n).global = (*n).local;
+                if (*n).parent.slot >= 0 {
+                    let p = w.nodes.add((*n).parent.slot as usize);
+                    (*n).global = compose((*p).global,(*n).local);
+                }
+                box3(s,cam,l,(*n).global,(*n).half,(*n).color,(*n).emission);
+            }
+            i += 1;
+        }
+    }
+}
