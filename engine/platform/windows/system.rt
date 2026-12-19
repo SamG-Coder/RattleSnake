@@ -111,3 +111,4 @@ fn option(arg: *const u8) -> bool {
         return false;
     }
 }
+fn dx_supported() -> bool { return true; }

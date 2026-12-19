@@ -1,0 +1,25 @@
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NativeSurface { kind: u32,next: usize,flags: u32,owner: usize,window: usize }
+
+unsafe extern "C" {
+    fn GetModuleHandleA(name: usize) -> usize;
+    fn vkCreateWin32SurfaceKHR(instance: usize,info: *const NativeSurface,alloc: usize,out0: *mut usize) -> i32;
+    fn IsIconic(window: usize) -> i32;
+    fn SetWindowPos(hwnd: usize,after: usize,x: i32,y: i32,w: i32,h: i32,flags: u32) -> i32;
+}
+fn surface_extension() -> usize { return b"VK_KHR_win32_surface\0".as_ptr() as usize; }
+fn create_surface(instance: usize,window: usize,out0: *mut usize) -> bool {
+    unsafe {
+        let native = NativeSurface { kind: 1000009000,owner: GetModuleHandleA(0),window: window };
+        return vkCreateWin32SurfaceKHR(instance,&native,0,out0) == 0;
+    }
+}
+fn drawable_size(window: usize) -> Rect {
+    let mut area = Rect { left: 0,top: 0,right: 0,bottom: 0 };
+    unsafe { if IsIconic(window) == 0 { GetClientRect(window,&mut area); } }
+    return area;
+}
+fn resize_window(window: usize,w: i32,h: i32) {
+    unsafe { SetWindowPos(window,0,0,0,w,h,22); }
+}

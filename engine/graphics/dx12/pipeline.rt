@@ -1,0 +1,135 @@
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxCode { ptr: usize,size: usize }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxCompute { root: usize,shader: DxCode,node: u32,cache: DxCode,flags: u32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxBlend {
+    enable: u32,logic: u32,src: u32,dst: u32,op: u32,alpha: u32,other: u32,combine: u32,logicOp: u32,mask: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxRaster {
+    fill: u32,cull: u32,front: u32,bias: i32,clamp: f32,slope: f32,clip: u32,multi: u32,line: u32,samples: u32,conservative: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxStencil { fail: u32,depth: u32,pass: u32,compare: u32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxDepth { test: u32,write: u32,compare: u32,stencil: u32,masks: u32,front: DxStencil,back: DxStencil }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxInput { semantic: usize,index: u32,format: u32,slot: u32,offset: u32,kind: u32,step: u32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxLayout { pos: DxInput,color: DxInput,uv: DxInput }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxWordsHalf { a: usize,b: usize,c: usize,d: usize }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxPipeline {
+    root: usize,vs: DxCode,ps: DxCode,ds: DxCode,hs: DxCode,gs: DxCode,
+    stream: DxWordsHalf,coverage: u32,independent: u32,
+    blend: DxBlend,b1: DxBlend,b2: DxBlend,b3: DxBlend,b4: DxBlend,b5: DxBlend,b6: DxBlend,b7: DxBlend,
+    mask: u32,raster: DxRaster,depth: DxDepth,layout: usize,count: usize,
+    strip: u32,topology: u32,targets: u32,format: u32,
+    f1: u32,f2: u32,f3: u32,f4: u32,f5: u32,f6: u32,f7: u32,
+    depthFormat: u32,samples: u32,quality: u32,node: u32,cache: DxCode,flags: u32,
+}
+
+fn dx_code(blob: usize) -> DxCode {
+    return DxCode { ptr: dxGetBufferPointer(blob),size: dxGetBufferSize(blob) };
+}
+
+fn dx_pipe(dx: *mut DxState,vs: usize,ps: usize,test: u32,write: u32) -> usize {
+    unsafe {
+        let name = b"TEXCOORD\0".as_ptr() as usize;
+        let layout = DxLayout { pos: DxInput { semantic: name,format: 2 },
+            color: DxInput { semantic: name,index: 1,format: 28,offset: 16 },
+            uv: DxInput { semantic: name,index: 2,format: 6,offset: 20 } };
+        let keep = DxStencil { fail: 1,depth: 1,pass: 1,compare: 8 };
+        let desc = DxPipeline { root: (*dx).root,vs: dx_code(vs),ps: dx_code(ps),
+            blend: DxBlend { enable: 1,src: 5,dst: 6,op: 1,alpha: 2,other: 6,combine: 1,logicOp: 4,mask: 15 },
+            mask: 0xffffffff,raster: DxRaster { fill: 3,cull: 1,clip: 1 },
+            depth: DxDepth { test: test,write: write,compare: 2,masks: 65535,front: keep,back: keep },
+            layout: (&layout as usize),count: 3,topology: 3,targets: 1,format: 87,depthFormat: 40,samples: 1 };
+        let id = iid_ID3D12PipelineState();
+        let mut pipe: usize = 0;
+        dxCreateGraphicsPipelineState((*dx).dev,(&desc as usize),(&id as usize),(&pipe as usize));
+        return pipe;
+    }
+}
+
+fn dx_program(dx: *mut DxState,vertex: GpuCode,fragment: GpuCode) -> bool {
+    unsafe {
+        if (*dx).stream.active || vertex.stage != 0 || fragment.stage != 4 { return false; }
+        let vs = dx_shader(vertex,b"vs_5_0\0".as_ptr());
+        let ps = dx_shader(fragment,b"ps_5_0\0".as_ptr());
+        if vs == 0 || ps == 0 { dx_drop(vs); dx_drop(ps); return false; }
+        let a = dx_pipe(dx,vs,ps,1,1);
+        let b = dx_pipe(dx,vs,ps,1,0);
+        let c = dx_pipe(dx,vs,ps,0,0);
+        dx_drop(vs);
+        dx_drop(ps);
+        if a == 0 || b == 0 || c == 0 { dx_drop(a); dx_drop(b); dx_drop(c); return false; }
+        dx_drop((*dx).stream.opaque);
+        dx_drop((*dx).stream.transparent);
+        dx_drop((*dx).stream.overlay);
+        (*dx).stream.opaque = a;
+        (*dx).stream.transparent = b;
+        (*dx).stream.overlay = c;
+        return true;
+    }
+}
+
+fn dx_dispatch(dx: *mut DxState,code: GpuCode,values: *mut u32,count: usize) -> bool {
+    unsafe {
+        if (*dx).stream.active || code.stage != 5 || count == 0 || count > 65535 || (values as usize) == 0 { return false; }
+        let cs = dx_shader(code,b"cs_5_0\0".as_ptr());
+        if cs == 0 { return false; }
+        let desc = DxCompute { root: (*dx).kernel,shader: dx_code(cs) };
+        let id = iid_ID3D12PipelineState();
+        let mut pipe: usize = 0;
+        dxCreateComputePipelineState((*dx).dev,(&desc as usize),(&id as usize),(&pipe as usize));
+        dx_drop(cs);
+        if pipe == 0 { return false; }
+        let n = count*4;
+        let upload = dx_resource((*dx).dev,2,n,1,0,0,0xac3);
+        let work = dx_resource((*dx).dev,1,n,1,0,4,1024);
+        let read = dx_resource((*dx).dev,3,n,1,0,0,1024);
+        let p = dx_map(upload) as *mut u32;
+        let mut ok = work != 0 && read != 0 && (p as usize) != 0 && dx_record(dx);
+        if ok {
+            let mut i: usize = 0;
+            while i < count { *p.add(i) = *values.add(i); i += 1; }
+            dxUnmap(upload,0,0);
+            let list = (*dx).list;
+            dxCopyBufferRegion(list,work,0,upload,0,n);
+            dx_barrier(list,work,1024,8);
+            dxSetPipelineState(list,pipe);
+            dxSetComputeRootSignature(list,(*dx).kernel);
+            let addr = dxGetGPUVirtualAddress(work);
+            dxSetComputeRootUnorderedAccessView(list,0,addr);
+            dxDispatch(list,count,1,1);
+            dx_barrier(list,work,8,2048);
+            dxCopyBufferRegion(list,read,0,work,0,n);
+            ok = dx_submit(dx);
+            if ok {
+                let src = dx_map(read) as *const u32;
+                ok = (src as usize) != 0;
+                i = 0;
+                while ok && i < count { *values.add(i) = *src.add(i); i += 1; }
+                if ok { dxUnmap(read,0,0); }
+            }
+        }
+        dx_drop(work);
+        dx_drop(read);
+        dx_drop(upload);
+        dx_drop(pipe);
+        return ok;
+    }
+}

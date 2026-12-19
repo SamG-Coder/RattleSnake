@@ -10,12 +10,12 @@ drawing calls. The engine is single-threaded.
 | --- | --- | --- | --- | --- | --- |
 | Software | --software | Scanline | No | No | Native pixel blit |
 | OpenGL | --gl | Compatibility profile | No | No | Buffer swap |
-| Vulkan | --vulkan | Vulkan 1.0 | Vertex and fragment | u32 and f32 | Readback and native blit |
-| DirectX 12 | --dx12 | Unavailable | No | No | Unavailable |
+| Vulkan | --vulkan | Vulkan 1.0 | Vertex and fragment | u32 and f32 | Win32 or Xlib FIFO swapchain |
+| DirectX 12 | --dx12 | Windows x64 | Vertex and fragment | u32 and f32 | DXGI flip discard |
 | Metal | --metal | Unavailable | No | No | Unavailable |
 
-DirectX 12 and Metal are reserved backend identifiers. Requesting either
-returns failure without switching to another API. The standard application
+Metal is reserved. Explicitly requesting Metal or requesting DirectX 12
+on Linux fails without switching to another API. The standard application
 prefers OpenGL and allows CPU fallback. Shader applications can use
 `application_with` and `Requirements` to ask for features. Explicit choices
 must satisfy those requirements. Use `capabilities(backend_of(screen))` to
@@ -76,28 +76,68 @@ fn fragment(r: f32, g: f32, b: f32, a: f32, x: f32, y: f32) -> Vec4 {
 Use `set_shaders` before beginning the frame. It installs both graphics
 stages atomically. Release the modules with `release_gpu` after binding.
 For compute, release after the last dispatch. Vertex inputs are homogeneous
-clip coordinates. The Vulkan backend performs the camera transform on the
+clip coordinates. The shared draw stream performs the camera transform on the
 host and supplies vertex color and texture coordinates as additional
 attributes. The fragment inputs are material color after texture modulation
 and optional pixel coordinates measured from the upper left. The active
 program also applies to the UI. The software renderer and OpenGL do not
 accept these programs.
 
+## Native presentation
+
+Use the same `begin_frame` and `display_frame` calls on both backends.
+The interactive path keeps color data on the GPU. The automated path
+calls `finish_frame(screen,true)` to skip presentation. To inspect pixels,
+call `read_frame(screen)` after a completed frame or use `snapshot`.
+Compute dispatches separately return the requested results to the caller.
+`swapchain_presents(screen)` counts accepted Vulkan and DXGI presents,
+excluding offscreen frames. It does not measure when an image reaches the monitor.
+
+- [Vulkan](engine/graphics/vulkan/swapchain.rt) creates a surface for a
+  window and selects a graphics and compute queue with presentation support.
+  A GPU blit fits the logical target into the drawable and clears any borders.
+  A resize or out-of-date surface triggers swapchain recreation. Zero-size
+  windows skip presentation. The offscreen path needs no window extensions.
+- [DirectX 12](engine/graphics/dx12/draw.rt) uses a direct queue, a fence
+  and a two-buffer DXGI swapchain. A GPU copy moves the logical color target
+  to the current back buffer. DXGI stretches it to the window on resize.
+  [The shader module](engine/graphics/dx12/shader.rt) takes Rattle-generated
+  SPIR-V, translates it to temporary HLSL in memory with SPIRV-Cross and
+  calls D3DCompile for shader model 5 bytecode. Author all shaders in Rattle.
+  Windows Automation provides the native COM calling convention.
+
 ## Implementation and limits
 
-The Vulkan module uses SDK-derived 64-bit ABI declarations. It creates a
-graphics and compute queue, a synchronous command buffer, host-coherent
-staging buffers, RGBA sampling, a BGRA8 color target and D32 depth.
-It supports one source texture per frame, up to 262,144 vertices and 8,192
-batches. Keep texture pixels valid until frame completion. An exceeded
-limit fails the frame. The first implementation transfers the finished image
-to the common native presenter. It does not use a Vulkan swapchain. Four
-rotated samples are available on OpenGL only. The Vulkan loader is currently
-a link dependency of the full build even when using a different backend.
+Both backends use one synchronous frame at a time, BGRA8 color and D32 depth.
+Vulkan waits for the queue and DirectX 12 waits for a fence before reusing
+resources. The CPU can still wait for GPU completion. Both share
+[vertex packing and batching](engine/graphics/stream.rt) with one source
+texture per frame, up to 262,144 vertices and 8,192 batches. Keep texture
+pixels valid until frame completion. Exceeding a limit fails the frame.
+Four rotated samples are available on OpenGL only.
 
-The Windows and Linux renderer tests include non-power-of-two dispatches,
-integer and float checks, malformed source, stage mismatches, unsupported
-operations, pixel checks and transformed output. Run `--vulkan --info --capture`
-and `--vulkan --window-test` separately. The first capture is taken before
-the custom shader regression test. Exit 23 indicates device selection failed.
-Tests 60 through 67 cover shader and compute errors.
+The full build links the Vulkan loader. On Windows it also imports DirectX 12,
+DXGI, D3DCompiler_47, OleAut32 and the Vulkan SDK's `spirv-cross-c-shared.dll`.
+Keep the SDK Bin directory on PATH even when selecting another backend.
+
+## Verification
+
+Run the renderer from the output directory. On Windows use `--dx12` or
+`--vulkan`. Linux supports the Vulkan commands.
+
+```powershell
+./RattleSnake.exe --vulkan --gpu --info --capture
+./RattleSnake.exe --vulkan --gpu --window-test
+./RattleSnake.exe --dx12 --gpu --info --capture
+./RattleSnake.exe --dx12 --gpu --window-test
+```
+
+The window test resizes twice, checks actual presentations and verifies the
+CPU image stays unchanged until an explicit read. The capture test checks
+pixels, malformed shaders, stage mismatches, transformed output and integer
+and float compute. It saves the image before the custom shader test.
+Exit 23 indicates device selection failed. Codes 50 through 56 cover the
+window and presentation checks. Codes 60 through 67 cover shader and compute
+errors. Add `--dx-debug` on Windows with Graphics Tools installed to check
+DirectX 12 errors during submission. The first error is saved to
+`dx12-error.txt` when the working directory is writable.

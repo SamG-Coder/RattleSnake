@@ -1,0 +1,212 @@
+// Win64 COM ABI. DispCallFunc passes the instance and machine-word arguments
+// through Windows Automation. Only ClearDepthStencilView takes a float.
+unsafe extern "C" {
+    fn DispCallFunc(obj: usize,offset: usize,cc: u32,ret: u16,n: u32,types: usize,args: usize,result: usize) -> i32;
+    fn D3D12CreateDevice(adapter: usize,level: u32,id: usize,out0: usize) -> i32;
+    fn CreateDXGIFactory2(flags: u32,id: usize,out0: usize) -> i32;
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxGuid { a: u32,b: u16,c: u16,d: u64 }
+fn iid_ID3D12Resource() -> DxGuid { return DxGuid { a: 0x696442be,b: 0xa72e,c: 0x4059,d: 0xad0f04985c5b79bc }; }
+fn iid_ID3D12DescriptorHeap() -> DxGuid { return DxGuid { a: 0x8efb471d,b: 0x616c,c: 0x4f49,d: 0x51fa63b77b12f790 }; }
+fn iid_ID3D12GraphicsCommandList() -> DxGuid { return DxGuid { a: 0x5b160d0f,b: 0xac1b,c: 0x4185,d: 0x55a4a542aeb3a88b }; }
+fn iid_ID3D12CommandQueue() -> DxGuid { return DxGuid { a: 0x0ec870a6,b: 0x5d7e,c: 0x4c22,d: 0xed1676e0aa5bfc8c }; }
+fn iid_ID3D12RootSignature() -> DxGuid { return DxGuid { a: 0xc54a6b66,b: 0x72df,c: 0x4ee8,d: 0x149242a146a9e58b }; }
+fn iid_ID3D12PipelineState() -> DxGuid { return DxGuid { a: 0x765a30f3,b: 0xf624,c: 0x4c6f,d: 0x45246248e9ac28a8 }; }
+fn iid_ID3D12Fence() -> DxGuid { return DxGuid { a: 0x0a753dcf,b: 0xc4d8,c: 0x4b91,d: 0x765ad9605abef6ad }; }
+fn iid_ID3D12CommandAllocator() -> DxGuid { return DxGuid { a: 0x6102dee4,b: 0xaf59,c: 0x4b09,d: 0x249bf0734db499b9 }; }
+fn iid_ID3D12Device() -> DxGuid { return DxGuid { a: 0x189819f1,b: 0x1db6,c: 0x4b57,d: 0xf7859b33211854be }; }
+fn iid_IDXGIAdapter1() -> DxGuid { return DxGuid { a: 0x29038f61,b: 0x3839,c: 0x4626,d: 0x051a01796808fd91 }; }
+fn iid_IDXGIFactory2() -> DxGuid { return DxGuid { a: 0x50c83a1c,b: 0xe072,c: 0x4c48,d: 0xd0a636fa3036b087 }; }
+fn iid_IDXGISwapChain3() -> DxGuid { return DxGuid { a: 0x94d99bdb,b: 0xf1f8,c: 0x4ab0,d: 0xb1da0e17a07d36b2 }; }
+fn iid_ID3D12Debug() -> DxGuid { return DxGuid { a: 0x344488b7,b: 0x6846,c: 0x474b,d: 0xe045824427f089b9 }; }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxWords { a: usize,b: usize,c: usize,d: usize,e: usize,f: usize,g: usize,h: usize }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxVariant { kind: usize,value: usize,extra: usize }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxVariants { a: DxVariant,b: DxVariant,c: DxVariant,d: DxVariant,e: DxVariant,f: DxVariant,g: DxVariant,h: DxVariant }
+
+fn dx_call(obj: usize,slot: usize,n: u32,words: DxWords,depth: bool) -> usize {
+    unsafe {
+        let mut types = DxWords { a: 0 };
+        let mut args = DxWords { a: 0 };
+        let mut data = DxVariants { a: DxVariant { kind: 0 } };
+        let mut result = DxVariant { kind: 0 };
+        let mut i: usize = 0;
+        while i < n {
+            let mut kind: u16 = 21;
+            if depth && i == 2 { kind = 4; }
+            let p = (&mut data as *mut DxVariant).add(i);
+            *p = DxVariant { kind: kind as usize,value: *(&words as *const usize).add(i) };
+            *(&mut types as *mut u16).add(i) = kind;
+            *(&mut args as *mut usize).add(i) = p as usize;
+            i += 1;
+        }
+        if DispCallFunc(obj,slot*8,4,21,n,&types as usize,&args as usize,&mut result as usize) < 0 { return 0x80004005; }
+        return result.value;
+    }
+}
+fn dx_drop(obj: usize) {
+    if obj != 0 { dx_call(obj,2,0,DxWords { a: 0 },false); }
+}
+fn dxEnumAdapters1(obj: usize,a: usize,b: usize) -> usize {
+    return dx_call(obj,12,2,DxWords { a: a,b: b },false);
+}
+fn dxGetDesc1(obj: usize,a: usize) -> usize {
+    return dx_call(obj,10,1,DxWords { a: a },false);
+}
+fn dxCreateCommandQueue(obj: usize,a: usize,b: usize,c: usize) -> usize {
+    return dx_call(obj,8,3,DxWords { a: a,b: b,c: c },false);
+}
+fn dxCreateCommandAllocator(obj: usize,a: usize,b: usize,c: usize) -> usize {
+    return dx_call(obj,9,3,DxWords { a: a,b: b,c: c },false);
+}
+fn dxCreateCommandList(obj: usize,a: usize,b: usize,c: usize,d: usize,e: usize,f: usize) -> usize {
+    return dx_call(obj,12,6,DxWords { a: a,b: b,c: c,d: d,e: e,f: f },false);
+}
+fn dxClose(obj: usize) -> usize {
+    return dx_call(obj,9,0,DxWords { a: 0 },false);
+}
+fn dxCreateFence(obj: usize,a: usize,b: usize,c: usize,d: usize) -> usize {
+    return dx_call(obj,36,4,DxWords { a: a,b: b,c: c,d: d },false);
+}
+fn dxCreateSwapChainForHwnd(obj: usize,a: usize,b: usize,c: usize,d: usize,e: usize,f: usize) -> usize {
+    return dx_call(obj,15,6,DxWords { a: a,b: b,c: c,d: d,e: e,f: f },false);
+}
+fn dxQueryInterface(obj: usize,a: usize,b: usize) -> usize {
+    return dx_call(obj,0,2,DxWords { a: a,b: b },false);
+}
+fn dxAllocatorReset(obj: usize) -> usize {
+    return dx_call(obj,8,0,DxWords { a: 0 },false);
+}
+fn dxReset(obj: usize,a: usize,b: usize) -> usize {
+    return dx_call(obj,10,2,DxWords { a: a,b: b },false);
+}
+fn dxExecuteCommandLists(obj: usize,a: usize,b: usize) -> usize {
+    return dx_call(obj,10,2,DxWords { a: a,b: b },false);
+}
+fn dxSignal(obj: usize,a: usize,b: usize) -> usize {
+    return dx_call(obj,14,2,DxWords { a: a,b: b },false);
+}
+fn dxSetEventOnCompletion(obj: usize,a: usize,b: usize) -> usize {
+    return dx_call(obj,9,2,DxWords { a: a,b: b },false);
+}
+fn dxGetDeviceRemovedReason(obj: usize) -> usize {
+    return dx_call(obj,37,0,DxWords { a: 0 },false);
+}
+fn dxCreateCommittedResource(obj: usize,a: usize,b: usize,c: usize,d: usize,e: usize,f: usize,g: usize) -> usize {
+    return dx_call(obj,27,7,DxWords { a: a,b: b,c: c,d: d,e: e,f: f,g: g },false);
+}
+fn dxMap(obj: usize,a: usize,b: usize,c: usize) -> usize {
+    return dx_call(obj,8,3,DxWords { a: a,b: b,c: c },false);
+}
+fn dxResourceBarrier(obj: usize,a: usize,b: usize) -> usize {
+    return dx_call(obj,26,2,DxWords { a: a,b: b },false);
+}
+fn dxCreateDescriptorHeap(obj: usize,a: usize,b: usize,c: usize) -> usize {
+    return dx_call(obj,14,3,DxWords { a: a,b: b,c: c },false);
+}
+fn dxGetCPUDescriptorHandleForHeapStart(obj: usize,a: usize) -> usize {
+    return dx_call(obj,9,1,DxWords { a: a },false);
+}
+fn dxGetGPUDescriptorHandleForHeapStart(obj: usize,a: usize) -> usize {
+    return dx_call(obj,10,1,DxWords { a: a },false);
+}
+fn dxCreateRenderTargetView(obj: usize,a: usize,b: usize,c: usize) -> usize {
+    return dx_call(obj,20,3,DxWords { a: a,b: b,c: c },false);
+}
+fn dxCreateDepthStencilView(obj: usize,a: usize,b: usize,c: usize) -> usize {
+    return dx_call(obj,21,3,DxWords { a: a,b: b,c: c },false);
+}
+fn dxCopyTextureRegion(obj: usize,a: usize,b: usize,c: usize,d: usize,e: usize,f: usize) -> usize {
+    return dx_call(obj,16,6,DxWords { a: a,b: b,c: c,d: d,e: e,f: f },false);
+}
+fn dxUnmap(obj: usize,a: usize,b: usize) -> usize {
+    return dx_call(obj,9,2,DxWords { a: a,b: b },false);
+}
+fn dxGetBufferPointer(obj: usize) -> usize {
+    return dx_call(obj,3,0,DxWords { a: 0 },false);
+}
+fn dxGetBufferSize(obj: usize) -> usize {
+    return dx_call(obj,4,0,DxWords { a: 0 },false);
+}
+fn dxCreateRootSignature(obj: usize,a: usize,b: usize,c: usize,d: usize,e: usize) -> usize {
+    return dx_call(obj,16,5,DxWords { a: a,b: b,c: c,d: d,e: e },false);
+}
+fn dxCreateGraphicsPipelineState(obj: usize,a: usize,b: usize,c: usize) -> usize {
+    return dx_call(obj,10,3,DxWords { a: a,b: b,c: c },false);
+}
+fn dxCreateComputePipelineState(obj: usize,a: usize,b: usize,c: usize) -> usize {
+    return dx_call(obj,11,3,DxWords { a: a,b: b,c: c },false);
+}
+fn dxCopyBufferRegion(obj: usize,a: usize,b: usize,c: usize,d: usize,e: usize) -> usize {
+    return dx_call(obj,15,5,DxWords { a: a,b: b,c: c,d: d,e: e },false);
+}
+fn dxSetPipelineState(obj: usize,a: usize) -> usize {
+    return dx_call(obj,25,1,DxWords { a: a },false);
+}
+fn dxSetComputeRootSignature(obj: usize,a: usize) -> usize {
+    return dx_call(obj,29,1,DxWords { a: a },false);
+}
+fn dxGetGPUVirtualAddress(obj: usize) -> usize {
+    return dx_call(obj,11,0,DxWords { a: 0 },false);
+}
+fn dxSetComputeRootUnorderedAccessView(obj: usize,a: usize,b: usize) -> usize {
+    return dx_call(obj,41,2,DxWords { a: a,b: b },false);
+}
+fn dxDispatch(obj: usize,a: usize,b: usize,c: usize) -> usize {
+    return dx_call(obj,14,3,DxWords { a: a,b: b,c: c },false);
+}
+fn dxCreateShaderResourceView(obj: usize,a: usize,b: usize,c: usize) -> usize {
+    return dx_call(obj,18,3,DxWords { a: a,b: b,c: c },false);
+}
+fn dxRSSetViewports(obj: usize,a: usize,b: usize) -> usize {
+    return dx_call(obj,21,2,DxWords { a: a,b: b },false);
+}
+fn dxRSSetScissorRects(obj: usize,a: usize,b: usize) -> usize {
+    return dx_call(obj,22,2,DxWords { a: a,b: b },false);
+}
+fn dxOMSetRenderTargets(obj: usize,a: usize,b: usize,c: usize,d: usize) -> usize {
+    return dx_call(obj,46,4,DxWords { a: a,b: b,c: c,d: d },false);
+}
+fn dxClearRenderTargetView(obj: usize,a: usize,b: usize,c: usize,d: usize) -> usize {
+    return dx_call(obj,48,4,DxWords { a: a,b: b,c: c,d: d },false);
+}
+fn dxClearDepthStencilView(obj: usize,a: usize,b: usize,c: usize,d: usize,e: usize,f: usize) -> usize {
+    return dx_call(obj,47,6,DxWords { a: a,b: b,c: c,d: d,e: e,f: f },true);
+}
+fn dxSetDescriptorHeaps(obj: usize,a: usize,b: usize) -> usize {
+    return dx_call(obj,28,2,DxWords { a: a,b: b },false);
+}
+fn dxSetGraphicsRootSignature(obj: usize,a: usize) -> usize {
+    return dx_call(obj,30,1,DxWords { a: a },false);
+}
+fn dxSetGraphicsRootDescriptorTable(obj: usize,a: usize,b: usize) -> usize {
+    return dx_call(obj,32,2,DxWords { a: a,b: b },false);
+}
+fn dxIASetPrimitiveTopology(obj: usize,a: usize) -> usize {
+    return dx_call(obj,20,1,DxWords { a: a },false);
+}
+fn dxIASetVertexBuffers(obj: usize,a: usize,b: usize,c: usize) -> usize {
+    return dx_call(obj,44,3,DxWords { a: a,b: b,c: c },false);
+}
+fn dxDrawInstanced(obj: usize,a: usize,b: usize,c: usize,d: usize) -> usize {
+    return dx_call(obj,12,4,DxWords { a: a,b: b,c: c,d: d },false);
+}
+fn dxGetCurrentBackBufferIndex(obj: usize) -> usize {
+    return dx_call(obj,36,0,DxWords { a: 0 },false);
+}
+fn dxGetBuffer(obj: usize,a: usize,b: usize,c: usize) -> usize {
+    return dx_call(obj,9,3,DxWords { a: a,b: b,c: c },false);
+}
+fn dxCopyResource(obj: usize,a: usize,b: usize) -> usize {
+    return dx_call(obj,17,2,DxWords { a: a,b: b },false);
+}
+fn dxPresent(obj: usize,a: usize,b: usize) -> usize {
+    return dx_call(obj,8,2,DxWords { a: a,b: b },false);
+}

@@ -20,7 +20,9 @@ from an NVIDIA GeForce RTX 5080. Game and demo code lives in a separate reposito
 
 See [GPU programming](GPU.md) for writing Rattle shaders and compute kernels
 and selecting a backend. The full build requires the Vulkan loader. The
-Windows build uses the Vulkan SDK import library through VULKAN_SDK.
+Windows build uses the Vulkan SDK libraries through VULKAN_SDK. Keep
+the SDK Bin folder on PATH for spirv-cross-c-shared.dll. Windows x64
+supports DirectX 12 through the same [graphics interface](GPU.md).
 
 ## Build on Windows
 
@@ -47,6 +49,10 @@ timings or --window-test for a hidden window, event pump and presentation
 test. Exit zero indicates success. Exit 23 indicates renderer selection or
 initialization failed.
 
+Select `--dx12 --gpu` or `--vulkan --gpu` for hardware rendering. Run
+each once with `--window-test` to exercise native presentation and resize.
+Use `--capture` separately for an explicit readback.
+
 ## Try a shader on Windows
 
 From the engine root after setup, clone the demos alongside the engine
@@ -58,7 +64,7 @@ git clone https://github.com/SamG-Coder/RattleSnake-Demos.git ../RattleSnake-Dem
 $modules = @(Get-Content engine/sources.txt)
 ./build.ps1 -Source ($modules + '../RattleSnake-Demos/Aurora.rt') -Name Aurora
 Push-Location ../RattleSnake-Demos
-Start-Process -FilePath ../RattleSnake-Engine/out/Aurora.exe -WorkingDirectory (Get-Location).Path -Wait
+Start-Process -FilePath ../RattleSnake-Engine/out/Aurora.exe -ArgumentList '--dx12','--gpu' -WorkingDirectory (Get-Location).Path -Wait
 Pop-Location
 ```
 
@@ -85,12 +91,13 @@ set -euo pipefail
 test "$(uname -m)" = x86_64
 test "$(getconf LONG_BIT)" = 64
 mkdir -p out
-mapfile -t units < <(tr -d '\r' < engine/sources.txt | sed 's@platform/windows/@platform/linux/@')
+mapfile -t units < <(tr -d '\r' < engine/sources.txt | sed '/graphics\/dx12\//d; s@platform/windows/@platform/linux/@')
 bash compiler/rattle/compiler/backend/windows/build.sh "${units[@]}" tests/renderer.rt
 sed -n '7p' out/windows.i | grep -q 'Win64 required'
 { head -n6 out/windows.i; tail -n+8 out/windows.i; } |
   gcc -x c -std=gnu17 -O3 -fvisibility=hidden -fwrapv -fno-strict-aliasing -fno-builtin -Werror=implicit-function-declaration - -o out/renderer-linux -lGL -lX11 -lm -l:libvulkan.so.1
 ./out/renderer-linux --vulkan --info
+./out/renderer-linux --vulkan --window-test
 ./out/renderer-linux --software
 ./out/renderer-linux --gl --info
 ./out/renderer-linux --gl --window-test
@@ -114,7 +121,7 @@ with a main function. Keep application logic in a separate project.
 | Platform | Each target supplies system.rt for input, allocation, clocks and files, context.rt for GL context lifetime and display.rt for presentation. Windows uses Win32/WGL. Linux uses X11/GLX. |
 | Runtime | app.rt owns the window loop, clock.rt limits catch-up at 120 Hz, collision.rt sweeps boxes and resolves normal velocity, particles.rt owns a bounded particle pool. |
 | Scene | world.rt owns generation-checked entity slots and parent transforms. lighting.rt composes transforms, culls boxes and shades faces with a sun, point light, specular term and distance fog. |
-| Drawing | geometry.rt, draw.rt and raster.rt handle camera math, indexed geometry, textured triangles, clipping and the CPU renderer. gpu.rt selects the backend. The vulkan directory implements graphics and compute. gl*.rt batch geometry, apply depth and blending state, filter textures and resolve four subpixel samples. |
+| Drawing | geometry.rt, draw.rt and raster.rt handle camera math, indexed geometry, textured triangles, clipping and the CPU renderer. gpu.rt selects the backend. The vulkan and dx12 directories implement graphics, compute and native swapchains. gl*.rt batch geometry, apply depth and blending state, filter textures and resolve four subpixel samples. |
 | UI | canvas.rt, type.rt and ui.rt implement rectangles, radial glow, bitmap text, bounded labels, panels, meters and hit testing. capture.rt writes top-down BMPs. |
 
 Use application or application_with with caller-owned Device storage, next_frame, display_frame
@@ -133,7 +140,7 @@ alone cannot prove hardware acceleration on every driver.
 
 ## Limits and ownership
 
-- One current context per application. Viewports preserve aspect ratio.
+- One current context per application. Vulkan letterboxes resized windows. DXGI stretches the logical image.
   Capture is tested on fixed-size offscreen targets.
 - The OpenGL backend uses the desktop compatibility profile. Lighting is
   evaluated per face in Rattle. The GPU transforms, clips, samples, blends

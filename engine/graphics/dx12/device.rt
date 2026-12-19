@@ -1,0 +1,155 @@
+unsafe extern "C" {
+    fn D3D12GetDebugInterface(id: usize,result: usize) -> i32;
+    fn CreateEventA(attrs: usize,manual: i32,initial: i32,name: usize) -> usize;
+    fn WaitForSingleObject(handle: usize,ms: u32) -> u32;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxState {
+    stream: DrawStream,
+    diagnostics: usize,dev: usize,queue: usize,list: usize,alloc: usize,fence: usize,event: usize,serial: usize,
+    chain: usize,root: usize,kernel: usize,vertices: usize,color: usize,depth: usize,
+    rtv: usize,dsv: usize,srv: usize,rt: usize,ds: usize,table: usize,
+    texture: usize,upload: usize,tw: u32,th: u32,
+    name: *mut u8,frames: usize,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxQueue { kind: u32,priority: i32,flags: u32,node: u32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxSwap {
+    w: u32,h: u32,format: u32,stereo: u32,samples: u32,quality: u32,usage: u32,
+    buffers: u32,scaling: u32,effect: u32,alpha: u32,flags: u32,
+}
+
+fn dx_release(dx: *mut DxState) {
+    unsafe {
+        dx_drop((*dx).list);
+        dx_drop((*dx).alloc);
+        dx_drop((*dx).chain);
+        dx_drop((*dx).stream.opaque);
+        dx_drop((*dx).stream.transparent);
+        dx_drop((*dx).stream.overlay);
+        dx_drop((*dx).root);
+        dx_drop((*dx).kernel);
+        dx_drop((*dx).rtv);
+        dx_drop((*dx).dsv);
+        dx_drop((*dx).srv);
+        dx_drop((*dx).texture);
+        dx_drop((*dx).upload);
+        dx_drop((*dx).color);
+        dx_drop((*dx).depth);
+        dx_drop((*dx).vertices);
+        dx_drop((*dx).fence);
+        dx_drop((*dx).queue);
+        dx_drop((*dx).diagnostics);
+        dx_drop((*dx).dev);
+        if (*dx).event != 0 { CloseHandle((*dx).event as isize); }
+        if ((*dx).name as usize) != 0 { free_bytes((*dx).name); }
+        if ((*dx).stream.draws as usize) != 0 { free_bytes((*dx).stream.draws); }
+        free_bytes(dx as *mut u8);
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxMessage { category: u32,severity: u32,id: u32,description: *const u8,length: usize }
+
+// Optional Windows Graphics Tools layer. Fail on corruption or errors.
+fn dx_check(queue: usize) -> bool {
+    if queue == 0 { return true; }
+    unsafe {
+        let count = dx_call(queue,8,0,DxWords { a: 0 },false);
+        let mut i: usize = 0;
+        while i < count {
+            let mut n: usize = 0;
+            let mut args = DxWords { a: i,c: (&mut n as usize) };
+            if (dx_call(queue,5,3,args,false) as i32) < 0 { return false; }
+            let msg = allocate_bytes(n) as *mut DxMessage;
+            args.b = msg as usize;
+            if args.b == 0 { return false; }
+            let ok = (dx_call(queue,5,3,args,false) as i32) >= 0 && (*msg).severity > 1;
+            if !ok && (*msg).length != 0 {
+                let file = output_file(b"dx12-error.txt\0".as_ptr());
+                if file != -1 { write_bytes(file,(*msg).description,(*msg).length as u32); CloseHandle(file); }
+            }
+            free_bytes(msg as *mut u8);
+            if !ok { return false; }
+            i += 1;
+        }
+        if count > 0 { dx_call(queue,4,0,DxWords { a: 0 },false); }
+        return true;
+    }
+}
+
+fn dx_init(dx: *mut DxState,factory: usize,window: usize,strict: bool) -> bool {
+    unsafe {
+        let debug = option(b"--dx-debug\0".as_ptr());
+        if debug {
+            let id = iid_ID3D12Debug();
+            let mut layer: usize = 0;
+            if D3D12GetDebugInterface(&id as usize,&mut layer as usize) < 0 { return false; }
+            dx_call(layer,3,0,DxWords { a: 0 },false);
+            dx_drop(layer);
+        }
+        let device = iid_ID3D12Device();
+        (*dx).name = allocate_bytes(320);
+        if ((*dx).name as usize) == 0 { return false; }
+        let mut i: usize = 0;
+        while (*dx).dev == 0 {
+            let mut adapter: usize = 0;
+            if (dxEnumAdapters1(factory,i,(&adapter as usize)) as i32) < 0 { return false; }
+            let desc = (*dx).name as usize;
+            if (dxGetDesc1(adapter,desc) as i32) >= 0 && (!strict || (*((*dx).name.add(304) as *const u32)&2) == 0) {
+                D3D12CreateDevice(adapter,0xb000,(&device as usize),(&mut (*dx).dev as usize));
+            }
+            dx_drop(adapter);
+            i += 1;
+        }
+        i = 0;
+        while i < 128 { *(*dx).name.add(i) = *(*dx).name.add(2*i); i += 1; }
+        if debug {
+            let info = DxGuid { a: 0x0742a90b,b: 0xc387,c: 0x483f,d: 0x5814e6e4a73046b9 };
+            if (dxQueryInterface((*dx).dev,&info as usize,&mut (*dx).diagnostics as usize) as i32) < 0 { return false; }
+        }
+        let q = iid_ID3D12CommandQueue();
+        let a = iid_ID3D12CommandAllocator();
+        let l = iid_ID3D12GraphicsCommandList();
+        let f = iid_ID3D12Fence();
+        let desc = DxQueue { kind: 0 };
+        (*dx).event = CreateEventA(0,0,0,0);
+        let dev = (*dx).dev;
+        if (*dx).event == 0 || (dxCreateCommandQueue(dev,(&desc as usize),(&q as usize),(&mut (*dx).queue as usize)) as i32) < 0
+            || (dxCreateCommandAllocator(dev,0,(&a as usize),(&mut (*dx).alloc as usize)) as i32) < 0
+            || (dxCreateCommandList(dev,0,0,(*dx).alloc,0,(&l as usize),(&mut (*dx).list as usize)) as i32) < 0
+            || (dxClose((*dx).list) as i32) < 0 || (dxCreateFence(dev,0,0,(&f as usize),(&mut (*dx).fence as usize)) as i32) < 0 { return false; }
+        if window == 0 { return true; }
+        // Fixed logical resolution. DXGI scales the flip buffers on window resize.
+        let swap = DxSwap { w: (*dx).stream.w as u32,h: (*dx).stream.h as u32,format: 87,samples: 1,usage: 32,buffers: 2,effect: 4 };
+        let mut base: usize = 0;
+        if (dxCreateSwapChainForHwnd(factory,(*dx).queue,window,(&swap as usize),0,0,(&base as usize)) as i32) < 0 { return false; }
+        let id = iid_IDXGISwapChain3();
+        let ok = (dxQueryInterface(base,(&id as usize),(&mut (*dx).chain as usize)) as i32) >= 0;
+        dx_drop(base);
+        return ok;
+    }
+}
+
+fn dx_record(dx: *mut DxState) -> bool {
+    unsafe { return (dxAllocatorReset((*dx).alloc) as i32) >= 0 && (dxReset((*dx).list,(*dx).alloc,0) as i32) >= 0; }
+}
+
+fn dx_submit(dx: *mut DxState) -> bool {
+    unsafe {
+        let list = (*dx).list;
+        if (dxClose(list) as i32) < 0 { return false; }
+        if !dx_check((*dx).diagnostics) { return false; }
+        dxExecuteCommandLists((*dx).queue,1,(&list as usize));
+        (*dx).serial += 1;
+        return (dxSignal((*dx).queue,(*dx).fence,(*dx).serial) as i32) >= 0
+            && (dxSetEventOnCompletion((*dx).fence,(*dx).serial,(*dx).event) as i32) >= 0
+            && WaitForSingleObject((*dx).event,0xffffffff) == 0 && (dxGetDeviceRemovedReason((*dx).dev) as i32) >= 0 && dx_check((*dx).diagnostics);
+    }
+}

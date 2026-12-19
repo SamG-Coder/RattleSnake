@@ -94,18 +94,40 @@ fn test_runtime() -> i32 {
 fn test_window() -> i32 {
     let w = open_window(b"Renderer test\0".as_ptr(),320,180);
     if w == 0 { return 50; }
-    let mut s = surface(320,180);
+    // Odd dimensions exercise padded row pitches on explicit readback.
+    let mut s = surface(321,181);
     let mut d = new_device();
     let mut code: i32 = 51;
     if start_graphics(&mut d,w,&mut s,option(b"--software\0".as_ptr()),option(b"--gpu\0".as_ptr())) {
         let cam = look_at(s,v(0.0,0.0,0.0),v(0.0,0.0,1.0),180.0);
-        begin_frame(s,cam,0x111111);
-        let mut i: i32 = 0;
-        while i < 6000 {
-            rect(s,i%320,i%180,3,3,0x87ffee);
-            i += 1;
+        let mut frame: i32 = 0;
+        unsafe { *s.pixels = 0x765432; }
+        while frame < 12 {
+            if frame == 3 { resize_window(w,483,307); }
+            if frame == 8 { resize_window(w,336,219); }
+            if !pump(w) { break; }
+            begin_frame(s,cam,0x111111);
+            let mut i: i32 = 0;
+            while i < 6000 {
+                rect(s,i%320,i%180,3,3,0x87ffee);
+                i += 1;
+            }
+            rect(s,320,180,1,1,0x123456);
+            if !present(w,s) { break; }
+            frame += 1;
         }
-        if pump(w) && present(w,s) { code = 0; }
+        if frame == 12 {
+            code = 0;
+            if capabilities(backend_of(s)).direct_present {
+                unsafe { if *s.pixels != 0x765432 { code = 52; } }
+            }
+            if capabilities(backend_of(s)).shaders {
+                if swapchain_presents(s) < 3 { code = 55; }
+                if !read_frame(s) { code = 53; }
+                unsafe { if *s.pixels != 0x87ffee || *s.pixels.add(181*321-1) != 0x123456 { code = 54; } }
+            }
+        }
+
         stop_graphics(&mut s);
     }
     release(&mut s);
@@ -116,7 +138,8 @@ fn test_window() -> i32 {
 // This file uses only the public interface. No native API calls or handles.
 fn test_gpu(s: Surface) -> i32 {
     let supported = capabilities(backend_of(s));
-    if capabilities(metal_backend()).implemented || capabilities(directx12_backend()).implemented { return 60; }
+    if swapchain_presents(s) != 0 { return 56; }
+    if capabilities(metal_backend()).implemented { return 60; }
     let mut bad = shader_source(b"fn compute(i:u32,x:u32)->u32{return missing+1;}\0".as_ptr());
     if bad.count != 0 { release_gpu(&mut bad); return 61; }
     let mut kernel = shader_source(b"fn compute(i:u32,x:u32)->u32 { let y = x*3+i; return y^85; }\0".as_ptr());

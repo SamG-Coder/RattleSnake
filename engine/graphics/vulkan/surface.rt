@@ -1,0 +1,69 @@
+#[derive(Clone, Copy)]
+struct SwapState {
+    window: usize, surface: usize, chain: usize, available: usize,
+    images: *mut usize, ready: *mut usize, count: u32,
+    width: u32, height: u32, dirty: bool,filter: u32,frames: usize,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SurfaceExtensions { common: usize, platform: usize }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SurfaceCaps {
+    min_count: u32,max_count: u32,extent: VkExtent2D,min_size: VkExtent2D,max_size: VkExtent2D,
+    layers: u32,transforms: u32,current: u32,alpha: u32,usage: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SwapInfo {
+    kind: u32,next: usize,flags: u32,surface: usize,number: u32,format: u32,space: u32,
+    extent: VkExtent2D,layers: u32,usage: u32,sharing: u32,families: u32,indices: usize,
+    transform: u32,alpha: u32,mode: u32,clipped: u32,previous: usize,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PresentInfo {
+    kind: u32,next: usize,count: u32,wait: usize,chains: u32,chain: usize,index: usize,results: usize,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SwapBlit {
+    source: VkImageSubresourceLayers,start: VkOffset3D,end: VkOffset3D,
+    dest: VkImageSubresourceLayers,low: VkOffset3D,high: VkOffset3D,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SemaphoreInfo { kind: u32,next: usize,flags: u32 }
+
+unsafe extern "C" {
+    fn vkDestroySurfaceKHR(instance: usize,surface: usize,alloc: usize);
+    fn vkGetPhysicalDeviceSurfaceSupportKHR(gpu: usize,index: u32,surface: usize,supported: *mut u32) -> i32;
+    fn vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu: usize,surface: usize,caps: *mut SurfaceCaps) -> i32;
+    fn vkGetPhysicalDeviceSurfaceFormatsKHR(gpu: usize,surface: usize,count: *mut u32,formats: *mut u32) -> i32;
+    fn vkCreateSwapchainKHR(dev: usize,info: *const SwapInfo,alloc: usize,out0: *mut usize) -> i32;
+    fn vkDestroySwapchainKHR(dev: usize,chain: usize,alloc: usize);
+    fn vkGetSwapchainImagesKHR(dev: usize,chain: usize,count: *mut u32,images: usize) -> i32;
+    fn vkAcquireNextImageKHR(dev: usize,chain: usize,timeout: u64,sem: usize,fence: usize,index: *mut u32) -> i32;
+    fn vkQueuePresentKHR(queue: usize,info: *const PresentInfo) -> i32;
+    fn vkCreateSemaphore(dev: usize,info: *const SemaphoreInfo,alloc: usize,sem: *mut usize) -> i32;
+    fn vkDestroySemaphore(dev: usize,sem: usize,alloc: usize);
+    fn vkCmdBlitImage(cmd: usize,src: usize,layout: u32,dst: usize,dst_layout: u32,n: u32,region: *const SwapBlit,filter: u32);
+    fn vkCmdClearColorImage(cmd: usize,image: usize,layout: u32,color: usize,count: u32,range: *const VkImageSubresourceRange);
+}
+
+fn vk_family(physical: usize,surface: usize,scratch: *mut u32) -> u32 {
+    unsafe {
+        let queues = scratch as *mut VkQueueFamilyProperties;
+        let mut count: u32 = 128;
+        vkGetPhysicalDeviceQueueFamilyProperties(physical,&mut count,queues as usize);
+        let mut i: u32 = 0;
+        while i < count {
+            if ((*queues.add(i as usize)).queueFlags & 3) == 3 {
+                let mut supported: u32 = 0;
+                if surface == 0 || (vkGetPhysicalDeviceSurfaceSupportKHR(physical,i,surface,&mut supported) == 0 && supported != 0) { return i; }
+            }
+            i += 1;
+        }
+    }
+    return 0xffffffff;
+}

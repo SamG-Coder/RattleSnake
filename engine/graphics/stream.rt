@@ -1,0 +1,103 @@
+// First field of both programmable device states. The generic draw path
+// appends packed vertices and contiguous ranges without native API calls.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PackedVertex { x: f32,y: f32,z: f32,w: f32,color: u32,u: f32,t: f32,weight: f32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DrawRange { pipe: usize,first: u32,count: u32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DrawStream {
+    mapped: usize,w: i32,h: i32,
+    opaque: usize,transparent: usize,overlay: usize,
+    camera: Camera,draws: *mut u8,batches: usize,tw: i32,th: i32,
+    used: u32,failed: bool,active: bool,
+    clear: u32,pixels: *mut u32,source: *const u32,
+}
+
+fn stream_begin(stream: *mut DrawStream,cam: Camera,rgb: u32) {
+    unsafe {
+        (*stream).active = true;
+        (*stream).camera = cam;
+        (*stream).clear = rgb;
+        (*stream).used = 0;
+        (*stream).batches = 0;
+        (*stream).source = 0 as *const u32;
+    }
+}
+
+fn stream_reserve(stream: *mut DrawStream,pipe: usize,n: u32) -> bool {
+    unsafe {
+        if !(*stream).active || (*stream).failed || (*stream).used+n > 262144 {
+            (*stream).failed = true;
+            return false;
+        }
+        let list = (*stream).draws as *mut DrawRange;
+        let count = (*stream).batches;
+        if count > 0 && (*list.add(count-1)).pipe == pipe {
+            (*list.add(count-1)).count += n;
+        } else {
+            if count == 8192 { (*stream).failed = true; return false; }
+            *list.add(count) = DrawRange { pipe: pipe,first: (*stream).used,count: n };
+            (*stream).batches += 1;
+        }
+        return true;
+    }
+}
+
+fn stream_point(stream: *mut DrawStream,x: f64,y: f64,color: u32) {
+    unsafe {
+        let out0 = (*stream).mapped as *mut PackedVertex;
+        *out0.add((*stream).used as usize) = PackedVertex {
+            x: (2.0*x/((*stream).w as f64)-1.0) as f32,
+            y: (2.0*y/((*stream).h as f64)-1.0) as f32,w: 1.0,color: color };
+        (*stream).used += 1;
+    }
+}
+
+fn stream_world_point(stream: *mut DrawStream,a: Vertex,col: u32,weight: f32) {
+    unsafe {
+        let cam = (*stream).camera;
+        let q = view(cam,a.p);
+        let out0 = (*stream).mapped as *mut PackedVertex;
+        *out0.add((*stream).used as usize) = PackedVertex {
+            x: (q.x*cam.lens/cam.cx) as f32,y: (-q.y*cam.lens/cam.cy) as f32,
+            z: (q.z-cam.near) as f32,w: q.z as f32,color: col,
+            u: a.u as f32,t: a.t as f32,weight: weight };
+        (*stream).used += 1;
+    }
+}
+
+fn stream_triangle(stream: *mut DrawStream,a: Vertex,b: Vertex,c: Vertex,m: Paint) {
+    unsafe {
+        let mut pipe = (*stream).opaque;
+        if !m.write_depth { pipe = (*stream).transparent; }
+        if !stream_reserve(stream,pipe,3) { return; }
+        let mut color = m.color;
+        let mut weight: f32 = 0.0;
+        if m.texture.w > 0 {
+            if ((*stream).source as usize) != 0 && ((*stream).source as usize) != (m.texture.pixels as usize) {
+                (*stream).failed = true;
+                return;
+            }
+            (*stream).source = m.texture.pixels;
+            (*stream).tw = m.texture.w;
+            (*stream).th = m.texture.h;
+            color = 0xffffff;
+            weight = 1.0;
+        }
+        let col = rgba(color,limit(m.opacity,0.0,1.0));
+        stream_world_point(stream,a,col,weight);
+        stream_world_point(stream,b,col,weight);
+        stream_world_point(stream,c,col,weight);
+    }
+}
+
+fn default_vs() -> GpuCode {
+    return shader_source(b"fn vertex(x:f32,y:f32,z:f32,w:f32)->Vec4 { return vec4(x,y,z,w); }\0".as_ptr());
+}
+
+fn default_fs() -> GpuCode {
+    return shader_source(b"fn fragment(r:f32,g:f32,b:f32,a:f32)->Vec4 { return vec4(r,g,b,a); }\0".as_ptr());
+}

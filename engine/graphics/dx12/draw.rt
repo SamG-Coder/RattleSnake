@@ -1,0 +1,108 @@
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxViewport { x: f32,y: f32,w: f32,h: f32,near: f32,far: f32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxRect { x: i32,y: i32,w: i32,h: i32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxColor { r: f32,g: f32,b: f32,a: f32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxView { addr: usize,size: u32,stride: u32 }
+
+fn dx_texture(dx: *mut DxState) -> bool {
+    unsafe {
+        let mut w = (*dx).stream.tw as u32;
+        let mut h = (*dx).stream.th as u32;
+        let white: u32 = 0xffffff;
+        let mut pixels = (*dx).stream.source;
+        if (pixels as usize) == 0 {
+            if (*dx).texture != 0 { return true; }
+            pixels = &white;
+            w = 1;
+            h = 1;
+        }
+        if w == 0 || h == 0 || w > 16384 || h > 16384 { return false; }
+        let mut src = dx_footprint(0,w,h);
+        if (*dx).tw != w || (*dx).th != h {
+            let tex = dx_resource((*dx).dev,1,w,h,87,0,1024);
+            let buf = dx_resource((*dx).dev,2,(src.pitch as usize)*h,1,0,0,0xac3);
+            if tex == 0 || buf == 0 { dx_drop(tex); dx_drop(buf); return false; }
+            dx_drop((*dx).texture);
+            dx_drop((*dx).upload);
+            (*dx).texture = tex;
+            (*dx).upload = buf;
+            (*dx).tw = w;
+            (*dx).th = h;
+            let cpu = dx_handle((*dx).srv);
+            dxCreateShaderResourceView((*dx).dev,tex,0,cpu);
+        } else { dx_barrier((*dx).list,(*dx).texture,128,1024); }
+        let dst = DxLocation { resource: (*dx).texture };
+        src.resource = (*dx).upload;
+        let p = dx_map((*dx).upload) as *mut u32;
+        if (p as usize) == 0 { return false; }
+        let mut y: usize = 0;
+        while y < h {
+            let mut x: usize = 0;
+            while x < w {
+                *p.add(y*(src.pitch/4)+x) = *pixels.add(y*w+x)|0xff000000;
+                x += 1;
+            }
+            y += 1;
+        }
+        dxUnmap((*dx).upload,0,0);
+        dxCopyTextureRegion((*dx).list,(&dst as usize),0,0,0,(&src as usize),0);
+        dx_barrier((*dx).list,(*dx).texture,1024,128);
+        return true;
+    }
+}
+
+fn dx_finish(dx: *mut DxState,offscreen: bool) -> bool {
+    unsafe {
+        if !(*dx).stream.active || (*dx).stream.failed { return false; }
+        (*dx).stream.active = false;
+        if !dx_record(dx) || !dx_texture(dx) { return false; }
+        let list = (*dx).list;
+        let vp = DxViewport { w: (*dx).stream.w as f32,h: (*dx).stream.h as f32,far: 1.0 };
+        let clip = DxRect { w: (*dx).stream.w,h: (*dx).stream.h };
+        let color = (*dx).stream.clear;
+        let clear0 = DxColor { r: ((color>>16)&255) as f32/255.0,g: ((color>>8)&255) as f32/255.0,
+            b: (color&255) as f32/255.0,a: 1.0 };
+        let rt = (*dx).rt;
+        let ds = (*dx).ds;
+        let heap = (*dx).srv;
+        let view0 = DxView { addr: dxGetGPUVirtualAddress((*dx).vertices),size: 32*262144,stride: 32 };
+        dxRSSetViewports(list,1,(&vp as usize));
+        dxRSSetScissorRects(list,1,(&clip as usize));
+        dxOMSetRenderTargets(list,1,(&rt as usize),0,(&ds as usize));
+        dxClearRenderTargetView(list,rt,(&clear0 as usize),0,0);
+        dxClearDepthStencilView(list,ds,1,0x3f800000,0,0,0);
+        dxSetDescriptorHeaps(list,1,(&heap as usize));
+        dxSetGraphicsRootSignature(list,(*dx).root);
+        dxSetGraphicsRootDescriptorTable(list,0,(*dx).table);
+        dxIASetPrimitiveTopology(list,4);
+        dxIASetVertexBuffers(list,0,1,(&view0 as usize));
+        let mut i: usize = 0;
+        while i < (*dx).stream.batches {
+            let draw = *((*dx).stream.draws as *const DrawRange).add(i);
+            dxSetPipelineState(list,draw.pipe);
+            dxDrawInstanced(list,draw.count,1,draw.first,0);
+            i += 1;
+        }
+        if offscreen || (*dx).chain == 0 { return dx_submit(dx); }
+        let index = dxGetCurrentBackBufferIndex((*dx).chain) as u32;
+        let id = iid_ID3D12Resource();
+        let mut back: usize = 0;
+        if (dxGetBuffer((*dx).chain,index,(&id as usize),(&back as usize)) as i32) < 0 { return false; }
+        dx_barrier(list,(*dx).color,4,2048);
+        dx_barrier(list,back,0,1024);
+        dxCopyResource(list,back,(*dx).color);
+        dx_barrier(list,back,1024,0);
+        dx_barrier(list,(*dx).color,2048,4);
+        let ok = dx_submit(dx) && (dxPresent((*dx).chain,1,0) as i32) >= 0;
+        dx_drop(back);
+        if ok { (*dx).frames += 1; }
+        return ok;
+    }
+}

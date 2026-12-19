@@ -60,3 +60,4 @@ fn option(arg: *const u8) -> bool {
         return found;
     }
 }
+fn dx_supported() -> bool { return false; }

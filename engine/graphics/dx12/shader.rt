@@ -1,0 +1,78 @@
+// Transcode the Rattle compiler's SPIR-V in memory, then compile native DXBC.
+unsafe extern "C" {
+    fn spvc_context_create(ctx: usize) -> i32;
+    fn spvc_context_destroy(ctx: usize);
+    fn spvc_context_parse_spirv(ctx: usize,words: *mut u32,n: usize,ir: usize) -> i32;
+    fn spvc_context_create_compiler(ctx: usize,backend: u32,ir: usize,mode: u32,compiler: usize) -> i32;
+    fn spvc_compiler_create_compiler_options(compiler: usize,opts: usize) -> i32;
+    fn spvc_compiler_options_set_uint(opts: usize,key: u32,n: u32) -> i32;
+    fn spvc_compiler_options_set_bool(opts: usize,key: u32,n: u8) -> i32;
+    fn spvc_compiler_install_compiler_options(compiler: usize,opts: usize) -> i32;
+    fn spvc_compiler_compile(compiler: usize,source: usize) -> i32;
+    fn D3DCompile(source: *const u8,n: usize,name: usize,defines: usize,includes: usize,entry: *const u8,
+        profile: *const u8,flags: u32,flags2: u32,blob: usize,errors: usize) -> i32;
+    fn D3D12SerializeRootSignature(desc: usize,version: u32,blob: usize,errors: usize) -> i32;
+}
+
+fn dx_shader(code: GpuCode,profile: *const u8) -> usize {
+    unsafe {
+        let mut ctx: usize = 0;
+        let mut ir: usize = 0;
+        let mut compiler: usize = 0;
+        let mut opts: usize = 0;
+        let mut source = 0 as *const u8;
+        let mut blob: usize = 0;
+        if code.count == 0 || spvc_context_create((&ctx as usize)) != 0 { return 0; }
+        if spvc_context_parse_spirv(ctx,code.words,code.count,(&ir as usize)) == 0
+            && spvc_context_create_compiler(ctx,2,ir,1,(&compiler as usize)) == 0
+            && spvc_compiler_create_compiler_options(compiler,(&opts as usize)) == 0
+            && spvc_compiler_options_set_uint(opts,0x400000d,50) == 0
+            && spvc_compiler_options_set_bool(opts,0x1000004,1) == 0
+            && spvc_compiler_install_compiler_options(compiler,opts) == 0
+            && spvc_compiler_compile(compiler,(&source as usize)) == 0 {
+            let mut n: usize = 0;
+            while *source.add(n) != 0 { n += 1; }
+            D3DCompile(source,n,0,0,0,b"main\0".as_ptr(),profile,0,0,(&blob as usize),0);
+        }
+        spvc_context_destroy(ctx);
+        return blob;
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxRange { kind: u32,count: u32,reg: u32,space: u32,offset: u32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxParam { kind: u32,count: usize,ranges: usize,visibility: u32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxSampler {
+    filter: u32,u: u32,v: u32,w: u32,bias: f32,anisotropy: u32,compare: u32,
+    border: u32,minlod: f32,maxlod: f32,reg: u32,space: u32,visibility: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxRoot { count: u32,params: usize,samplers: u32,sampler: usize,flags: u32 }
+
+fn dx_root(dev: usize,compute: bool) -> usize {
+    unsafe {
+        let range = DxRange { count: 1 };
+        let mut param = DxParam { count: 1,ranges: (&range as usize),visibility: 5 };
+        let sampler = DxSampler { filter: 21,u: 3,v: 3,w: 3,anisotropy: 1,compare: 8,visibility: 5 };
+        let mut desc = DxRoot { count: 1,params: (&param as usize),samplers: 1,sampler: (&sampler as usize),flags: 1 };
+        if compute {
+            param = DxParam { kind: 4 };
+            desc = DxRoot { count: 1,params: (&param as usize) };
+        }
+        let mut blob: usize = 0;
+        if D3D12SerializeRootSignature((&desc as usize),1,(&blob as usize),0) < 0 { return 0; }
+        let ptr = dxGetBufferPointer(blob);
+        let size = dxGetBufferSize(blob);
+        let id = iid_ID3D12RootSignature();
+        let mut root: usize = 0;
+        dxCreateRootSignature(dev,0,ptr,size,(&id as usize),(&root as usize));
+        dx_drop(blob);
+        return root;
+    }
+}

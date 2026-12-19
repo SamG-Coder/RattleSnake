@@ -46,7 +46,7 @@ fn vk_free_pipes(dev: usize,a: usize,b: usize,c: usize) {
 
 fn vk_program(vk: *mut VkState,vertex_code: GpuCode,fragment_code: GpuCode) -> bool {
     unsafe {
-        if (*vk).active || vertex_code.stage != 0 || fragment_code.stage != 4 { return false; }
+        if (*vk).stream.active || vertex_code.stage != 0 || fragment_code.stage != 4 { return false; }
         let dev = (*vk).device;
         let vs = vk_module(dev,vertex_code);
         let fs = vk_module(dev,fragment_code);
@@ -58,10 +58,10 @@ fn vk_program(vk: *mut VkState,vertex_code: GpuCode,fragment_code: GpuCode) -> b
         if vs != 0 { vkDestroyShaderModule(dev,vs,0); }
         if fs != 0 { vkDestroyShaderModule(dev,fs,0); }
         if !ok { vk_free_pipes(dev,a,b,c); return false; }
-        vk_free_pipes(dev,(*vk).opaque,(*vk).transparent,(*vk).overlay);
-        (*vk).opaque = a;
-        (*vk).transparent = b;
-        (*vk).overlay = c;
+        vk_free_pipes(dev,(*vk).stream.opaque,(*vk).stream.transparent,(*vk).stream.overlay);
+        (*vk).stream.opaque = a;
+        (*vk).stream.transparent = b;
+        (*vk).stream.overlay = c;
         return true;
     }
 }

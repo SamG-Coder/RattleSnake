@@ -1,0 +1,9 @@
+// Keep the public backend selection API portable. Linux rejects --dx12.
+#[derive(Clone, Copy)]
+struct DxState { name: *mut u8,frames: usize }
+fn dx_open(dx: *mut DxState,s: Surface,window: usize,strict: bool) -> bool { return false; }
+fn dx_release(dx: *mut DxState) { free_bytes(dx as *mut u8); }
+fn dx_finish(dx: *mut DxState,offscreen: bool) -> bool { return false; }
+fn dx_read(dx: *mut DxState) -> bool { return false; }
+fn dx_program(dx: *mut DxState,vs: GpuCode,fs: GpuCode) -> bool { return false; }
+fn dx_dispatch(dx: *mut DxState,code: GpuCode,values: *mut u32,count: usize) -> bool { return false; }

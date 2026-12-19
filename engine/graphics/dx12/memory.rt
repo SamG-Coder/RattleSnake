@@ -1,0 +1,114 @@
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxHeap { kind: u32,page: u32,pool: u32,creation: u32,visible: u32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxResource {
+    dim: u32,alignment: usize,w: usize,h: u32,layers: u16,mips: u16,
+    format: u32,samples: u32,quality: u32,layout: u32,flags: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxBarrier { kind: u32,flags: u32,resource: usize,sub: u32,before: u32,after: u32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxDescriptors { kind: u32,count: u32,flags: u32,node: u32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DxLocation {
+    resource: usize,kind: u32,offset: usize,format: u32,w: u32,h: u32,depth: u32,pitch: u32,
+}
+
+fn dx_resource(dev: usize,heap: u32,w: usize,h: u32,format: u32,flags: u32,state: u32) -> usize {
+    let props = DxHeap { kind: heap,creation: 1,visible: 1 };
+    let mut desc = DxResource { dim: 3,w: w,h: h,layers: 1,mips: 1,format: format,samples: 1,flags: flags };
+    if format == 0 { desc.dim = 1; desc.layout = 1; }
+    let id = iid_ID3D12Resource();
+    let mut obj: usize = 0;
+    if (dxCreateCommittedResource(dev,(&props as usize),0,(&desc as usize),state,0,(&id as usize),(&obj as usize)) as i32) < 0 { return 0; }
+    return obj;
+}
+
+fn dx_map(obj: usize) -> usize {
+    let mut addr: usize = 0;
+    if obj == 0 || (dxMap(obj,0,0,(&addr as usize)) as i32) < 0 { return 0; }
+    return addr;
+}
+
+fn dx_barrier(list: usize,obj: usize,before: u32,after: u32) {
+    let barrier = DxBarrier { resource: obj,sub: 0xffffffff,before: before,after: after };
+    dxResourceBarrier(list,1,(&barrier as usize));
+}
+
+fn dx_heap(dev: usize,kind: u32,flags: u32) -> usize {
+    let id = iid_ID3D12DescriptorHeap();
+    let desc = DxDescriptors { kind: kind,count: 1,flags: flags };
+    let mut heap: usize = 0;
+    if (dxCreateDescriptorHeap(dev,(&desc as usize),(&id as usize),(&heap as usize)) as i32) < 0 { return 0; }
+    return heap;
+}
+
+fn dx_handle(heap: usize) -> usize {
+    let mut handle: usize = 0;
+    dxGetCPUDescriptorHandleForHeapStart(heap,(&handle as usize));
+    return handle;
+}
+
+fn dx_targets(dx: *mut DxState) -> bool {
+    unsafe {
+        let dev = (*dx).dev;
+        let w = (*dx).stream.w as usize;
+        let h = (*dx).stream.h as u32;
+        (*dx).color = dx_resource(dev,1,w,h,87,1,4);
+        (*dx).depth = dx_resource(dev,1,w,h,40,2,16);
+        (*dx).vertices = dx_resource(dev,2,32*262144,1,0,0,0xac3);
+        (*dx).stream.mapped = dx_map((*dx).vertices);
+        (*dx).rtv = dx_heap(dev,2,0);
+        (*dx).dsv = dx_heap(dev,3,0);
+        (*dx).srv = dx_heap(dev,0,1);
+        if (*dx).color == 0 || (*dx).depth == 0 || (*dx).stream.mapped == 0 || (*dx).rtv == 0 || (*dx).dsv == 0 || (*dx).srv == 0 { return false; }
+        (*dx).rt = dx_handle((*dx).rtv);
+        (*dx).ds = dx_handle((*dx).dsv);
+        dxGetGPUDescriptorHandleForHeapStart((*dx).srv,(&mut (*dx).table as usize));
+        dxCreateRenderTargetView(dev,(*dx).color,0,(*dx).rt);
+        dxCreateDepthStencilView(dev,(*dx).depth,0,(*dx).ds);
+        return true;
+    }
+}
+
+fn dx_footprint(buffer: usize,w: u32,h: u32) -> DxLocation {
+    return DxLocation { resource: buffer,kind: 1,format: 87,w: w,h: h,depth: 1,pitch: ((4*w+255)/256)*256 };
+}
+
+fn dx_read(dx: *mut DxState) -> bool {
+    unsafe {
+        if (*dx).stream.active { return false; }
+        let mut dst = dx_footprint(0,(*dx).stream.w as u32,(*dx).stream.h as u32);
+        let src = DxLocation { resource: (*dx).color };
+        dst.resource = dx_resource((*dx).dev,3,(dst.pitch as usize)*dst.h,1,0,0,1024);
+        if dst.resource == 0 { return false; }
+        let mut ok = dx_record(dx);
+        if ok {
+            dx_barrier((*dx).list,(*dx).color,4,2048);
+            dxCopyTextureRegion((*dx).list,(&dst as usize),0,0,0,(&src as usize),0);
+            dx_barrier((*dx).list,(*dx).color,2048,4);
+            ok = dx_submit(dx);
+        }
+        if ok {
+            let p = dx_map(dst.resource) as *const u32;
+            ok = (p as usize) != 0;
+            let mut y: usize = 0;
+            while ok && y < dst.h {
+                let mut x: usize = 0;
+                while x < dst.w {
+                    *(*dx).stream.pixels.add(y*dst.w+x) = *p.add(y*(dst.pitch/4)+x)&0xffffff;
+                    x += 1;
+                }
+                y += 1;
+            }
+            if ok { dxUnmap(dst.resource,0,0); }
+        }
+        dx_drop(dst.resource);
+        return ok;
+    }
+}

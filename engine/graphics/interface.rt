@@ -14,8 +14,9 @@ pub struct Capabilities {
 }
 
 pub fn capabilities(b: Backend) -> Capabilities {
-    return Capabilities { implemented: b.id >= 1 && b.id <= 3,
-        shaders: b.id == 3,compute: b.id == 3,four_samples: b.id == 2,direct_present: b.id == 2 };
+    let programmable = b.id == 3 || (b.id == 4 && dx_supported());
+    return Capabilities { implemented: b.id >= 1 && b.id <= 2 || programmable,
+        shaders: programmable,compute: programmable,four_samples: b.id == 2,direct_present: b.id == 2 || programmable };
 }
 
 #[derive(Clone, Copy)]

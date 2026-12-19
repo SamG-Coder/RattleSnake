@@ -1,0 +1,31 @@
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NativeSurface { kind: u32,next: usize,flags: u32,owner: usize,window: usize }
+
+unsafe extern "C" {
+    fn vkCreateXlibSurfaceKHR(instance: usize,info: *const NativeSurface,alloc: usize,out0: *mut usize) -> i32;
+    fn XResizeWindow(display: usize,id: usize,w: u32,h: u32) -> i32;
+    fn XSync(display: usize,discard: i32) -> i32;
+}
+fn surface_extension() -> usize { return b"VK_KHR_xlib_surface\0".as_ptr() as usize; }
+fn create_surface(instance: usize,window: usize,out0: *mut usize) -> bool {
+    unsafe {
+        let w = *(window as *mut NativeWindow);
+        XSync(w.display,0);
+        let native = NativeSurface { kind: 1000004000,owner: w.display,window: w.id };
+        return vkCreateXlibSurfaceKHR(instance,&native,0,out0) == 0;
+    }
+}
+fn drawable_size(window: usize) -> Rect {
+    unsafe {
+        let w = *(window as *mut NativeWindow);
+        return Rect { left: 0,top: 0,right: w.width,bottom: w.height };
+    }
+}
+fn resize_window(window: usize,width: i32,height: i32) {
+    unsafe {
+        let w = *(window as *mut NativeWindow);
+        XResizeWindow(w.display,w.id,width as u32,height as u32);
+        XSync(w.display,0);
+    }
+}
