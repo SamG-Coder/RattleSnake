@@ -1,4 +1,4 @@
-// Vulkan 1.0. All queue work is synchronous. Mapped buffers require
+// Vulkan 1.0. Two independently fenced frame slots. Mapped buffers require
 // HOST_VISIBLE | HOST_COHERENT. Surface extensions are enabled only for windowed devices.
 #[derive(Clone, Copy)]
 struct VkStorage { handle: usize,memory: usize,mapped: usize,size: usize }
@@ -9,15 +9,67 @@ struct VkBindings { set_layout: usize,layout: usize,pool: usize,set: usize }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+struct VkFrame {
+    cmd: usize,fence: usize,pending: bool,available: usize,
+    graphics: VkBindings,vertices: VkStorage,upload: VkStorage,
+    target: VkTarget,depth: VkTarget,texture: VkTarget,
+    pass: usize,fb: usize,sampler: usize,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
 struct VkState {
     stream: DrawStream,
     swap: SwapState,
-    instance: usize,physical: usize,device: usize,queue: usize,pool: usize,cmd: usize,
+    instance: usize,physical: usize,device: usize,queue: usize,pool: usize,
+    frame: VkFrame,spare: VkFrame,
     props: *mut u8,mem: *mut u32,
-    compute: VkBindings,graphics: VkBindings,storage: VkStorage,
-    vertices: VkStorage,readback: VkStorage,upload: VkStorage,
-    target: VkTarget,depth: VkTarget,texture: VkTarget,
-    pass: usize,fb: usize,sampler: usize,
+    compute: VkBindings,storage: VkStorage,readback: VkStorage,
+}
+
+unsafe extern "C" {
+    fn vkCreateFence(dev: usize,info: *const SemaphoreInfo,alloc: usize,fence: *mut usize) -> i32;
+    fn vkDestroyFence(dev: usize,fence: usize,alloc: usize);
+    fn vkResetFences(dev: usize,n: u32,fence: *const usize) -> i32;
+    fn vkWaitForFences(dev: usize,n: u32,fence: *const usize,all: u32,timeout: u64) -> i32;
+}
+
+fn vk_retire(dev: usize,f: *mut VkFrame) -> bool {
+    unsafe {
+        if !(*f).pending { return true; }
+        if vkWaitForFences(dev,1,&(*f).fence,1,0xffffffffffffffff) != 0 { return false; }
+        (*f).pending = false;
+        return true;
+    }
+}
+
+fn vk_queued(vk: *mut VkState) -> u32 {
+    unsafe { return ((*vk).frame.pending as u32)+((*vk).spare.pending as u32); }
+}
+
+fn vk_drain(vk: *mut VkState) -> bool {
+    unsafe {
+        return vk_retire((*vk).device,&mut (*vk).frame) && vk_retire((*vk).device,&mut (*vk).spare);
+    }
+}
+
+fn vk_rotate(vk: *mut VkState) -> bool {
+    unsafe {
+        let old = (*vk).frame;
+        (*vk).frame = (*vk).spare;
+        (*vk).spare = old;
+        (*vk).stream.mapped = (*vk).frame.vertices.mapped;
+        return vk_retire((*vk).device,&mut (*vk).frame);
+    }
+}
+
+fn vk_enqueue(vk: *mut VkState,info: *const VkSubmitInfo) -> bool {
+    unsafe {
+        let f = &mut (*vk).frame;
+        if vkEndCommandBuffer((*f).cmd) != 0 || vkResetFences((*vk).device,1,&(*f).fence) != 0
+            || vkQueueSubmit((*vk).queue,1,info,(*f).fence) != 0 { return false; }
+        (*f).pending = true;
+        return true;
+    }
 }
 
 fn vk_init(vk: *mut VkState,strict: bool) -> bool {
@@ -74,8 +126,7 @@ fn vk_init(vk: *mut VkState,strict: bool) -> bool {
         vkGetDeviceQueue(dev,i,0,&mut (*vk).queue);
         let pool = VkCommandPoolCreateInfo { sType: 39,flags: 2,queueFamilyIndex: i };
         if vkCreateCommandPool(dev,&pool,0,&mut (*vk).pool) != 0 { return false; }
-        let alloc = VkCommandBufferAllocateInfo { sType: 40,commandPool: (*vk).pool,commandBufferCount: 1 };
-        return vkAllocateCommandBuffers(dev,&alloc,&mut (*vk).cmd) == 0;
+        return true;
     }
 }
 
@@ -172,9 +223,9 @@ fn vk_stage(module: usize,stage: u32) -> VkPipelineShaderStageCreateInfo {
 fn vk_dispatch(vk: *mut VkState,code: GpuCode,values: *mut u32,count: usize) -> bool {
     if code.stage != 5 || code.count == 0 || count == 0 || count > 65535 || (values as usize) == 0 { return false; }
     unsafe {
-        if (*vk).stream.active { return false; }
+        if (*vk).stream.active || !vk_drain(vk) { return false; }
         let dev = (*vk).device;
-        let cmd = (*vk).cmd;
+        let cmd = (*vk).frame.cmd;
         let b = (*vk).compute;
         let module = vk_module(dev,code);
         if module == 0 { return false; }

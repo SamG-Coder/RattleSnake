@@ -2,6 +2,38 @@
 #[derive(Clone, Copy)]
 struct VkClears { r: f32,g: f32,b: f32,a: f32,depth: f32,stencil: u32,pad: usize }
 
+fn vk_drop_frame(dev: usize,f: *mut VkFrame) {
+    unsafe {
+        if (*f).available != 0 { vkDestroySemaphore(dev,(*f).available,0); }
+        if (*f).fence != 0 { vkDestroyFence(dev,(*f).fence,0); }
+        vk_drop_bindings(dev,(*f).graphics);
+        if (*f).sampler != 0 { vkDestroySampler(dev,(*f).sampler,0); }
+        if (*f).fb != 0 { vkDestroyFramebuffer(dev,(*f).fb,0); }
+        if (*f).pass != 0 { vkDestroyRenderPass(dev,(*f).pass,0); }
+        vk_drop_target(dev,&mut (*f).target);
+        vk_drop_target(dev,&mut (*f).depth);
+        vk_drop_target(dev,&mut (*f).texture);
+        vk_drop_buffer(dev,&mut (*f).vertices);
+        vk_drop_buffer(dev,&mut (*f).upload);
+    }
+}
+
+fn vk_make_frame(vk: *mut VkState,s: Surface) -> bool {
+    unsafe {
+        let dev = (*vk).device;
+        let f = &mut (*vk).frame;
+        let fence = SemaphoreInfo { kind: 8 };
+        let sem = SemaphoreInfo { kind: 9 };
+        let alloc = VkCommandBufferAllocateInfo { sType: 40,commandPool: (*vk).pool,commandBufferCount: 1 };
+        return vkAllocateCommandBuffers(dev,&alloc,&mut (*f).cmd) == 0
+            && vkCreateFence(dev,&fence,0,&mut (*f).fence) == 0
+            && vkCreateSemaphore(dev,&sem,0,&mut (*f).available) == 0
+            && vk_bindings(dev,&mut (*f).graphics,1,16)
+            && vk_buffer(vk,&mut (*f).vertices,frame_bytes(),128)
+            && vk_framebuffer(vk,s.w,s.h);
+    }
+}
+
 fn vk_release(vk: *mut VkState) {
     unsafe {
         let dev = (*vk).device;
@@ -10,18 +42,11 @@ fn vk_release(vk: *mut VkState) {
             drop_chain(dev,&mut (*vk).swap);
             if (*vk).pool != 0 { vkDestroyCommandPool(dev,(*vk).pool,0); }
             vk_free_pipes(dev,(*vk).stream.opaque,(*vk).stream.transparent,(*vk).stream.overlay);
-            vk_drop_bindings(dev,(*vk).graphics);
+            vk_drop_frame(dev,&mut (*vk).frame);
+            vk_drop_frame(dev,&mut (*vk).spare);
             vk_drop_bindings(dev,(*vk).compute);
-            if (*vk).sampler != 0 { vkDestroySampler(dev,(*vk).sampler,0); }
-            if (*vk).fb != 0 { vkDestroyFramebuffer(dev,(*vk).fb,0); }
-            if (*vk).pass != 0 { vkDestroyRenderPass(dev,(*vk).pass,0); }
-            vk_drop_target(dev,&mut (*vk).target);
-            vk_drop_target(dev,&mut (*vk).depth);
-            vk_drop_target(dev,&mut (*vk).texture);
             vk_drop_buffer(dev,&mut (*vk).storage);
-            vk_drop_buffer(dev,&mut (*vk).vertices);
             vk_drop_buffer(dev,&mut (*vk).readback);
-            vk_drop_buffer(dev,&mut (*vk).upload);
             vkDestroyDevice(dev,0);
         }
         if (*vk).swap.surface != 0 { vkDestroySurfaceKHR((*vk).instance,(*vk).swap.surface,0); }
@@ -38,14 +63,12 @@ fn vk_open(vk: *mut VkState,s: Surface,window: usize,strict: bool) -> bool {
         (*vk).swap.window = window;
         if !vk_init(vk,strict) { return false; }
         let dev = (*vk).device;
-        (*vk).stream.draws = allocate_bytes(8192*16);
+        (*vk).stream.draws = allocate_bytes(8192*32);
         (*vk).stream.pixels = s.pixels;
         if ((*vk).stream.draws as usize) == 0 || !vk_bindings(dev,&mut (*vk).compute,7,32)
-            || !vk_bindings(dev,&mut (*vk).graphics,1,16)
             || !vk_buffer(vk,&mut (*vk).storage,262144,32)
-            || !vk_buffer(vk,&mut (*vk).vertices,32*262144,128)
-            || !vk_framebuffer(vk,s.w,s.h) { return false; }
-        (*vk).stream.mapped = (*vk).vertices.mapped;
+            || !vk_make_frame(vk,s) || !vk_rotate(vk) || !vk_make_frame(vk,s) { return false; }
+        (*vk).stream.mapped = (*vk).frame.vertices.mapped;
         (*vk).stream.w = s.w;
         (*vk).stream.h = s.h;
         let mut vs = default_vs();
@@ -61,13 +84,13 @@ fn vk_finish(vk: *mut VkState,offscreen: bool) -> bool {
     unsafe {
         if !(*vk).stream.active || (*vk).stream.failed { return false; }
         (*vk).stream.active = false;
-        let cmd = (*vk).cmd;
-        let target = (*vk).target;
+        let cmd = (*vk).frame.cmd;
+        let target = (*vk).frame.target;
         if !vk_record(cmd) { return false; }
         if ((*vk).stream.source as usize) != 0 {
             if !vk_texture(vk,(*vk).stream.source,(*vk).stream.tw,(*vk).stream.th) { return false; }
         } else {
-            if (*vk).texture.handle == 0 {
+            if (*vk).frame.texture.handle == 0 {
                 let white: u32 = 0xffffff;
                 if !vk_texture(vk,&white,1,1) { return false; }
             }
@@ -75,17 +98,25 @@ fn vk_finish(vk: *mut VkState,offscreen: bool) -> bool {
         let color = (*vk).stream.clear;
         let clear_values = VkClears { r: ((color>>16)&255) as f32/255.0,g: ((color>>8)&255) as f32/255.0,
             b: (color&255) as f32/255.0,a: 1.0,depth: 1.0 };
-        let begin = VkRenderPassBeginInfo { sType: 43,renderPass: (*vk).pass,framebuffer: (*vk).fb,
+        let begin = VkRenderPassBeginInfo { sType: 43,renderPass: (*vk).frame.pass,framebuffer: (*vk).frame.fb,
             renderArea: vk_area(target),clearValueCount: 2,pClearValues: (&clear_values as usize) };
         vkCmdBeginRenderPass(cmd,&begin,0);
         let zero: usize = 0;
-        vkCmdBindVertexBuffers(cmd,0,1,&(*vk).vertices.handle,&zero);
-        vkCmdBindDescriptorSets(cmd,0,(*vk).graphics.layout,0,1,&(*vk).graphics.set,0,0);
+        let rows: usize = 32*262144;
+        vkCmdBindVertexBuffers(cmd,1,1,&(*vk).frame.vertices.handle,&rows);
+        vkCmdBindDescriptorSets(cmd,0,(*vk).frame.graphics.layout,0,1,&(*vk).frame.graphics.set,0,0);
         let mut i: usize = 0;
         while i < (*vk).stream.batches {
             let draw = *((*vk).stream.draws as *const DrawRange).add(i);
             vkCmdBindPipeline(cmd,0,draw.pipe);
-            vkCmdDraw(cmd,draw.count,1,draw.first,0);
+            if draw.buffer != 0 {
+                vkCmdBindVertexBuffers(cmd,0,1,&draw.buffer,&zero);
+                vkCmdBindIndexBuffer(cmd,draw.buffer,draw.index_offset,1);
+                vkCmdDrawIndexed(cmd,draw.count,1,0,0,i+1);
+            } else {
+                vkCmdBindVertexBuffers(cmd,0,1,&(*vk).frame.vertices.handle,&zero);
+                vkCmdDraw(cmd,draw.count,1,draw.first,0);
+            }
             i += 1;
         }
         vkCmdEndRenderPass(cmd);
@@ -96,9 +127,9 @@ fn vk_finish(vk: *mut VkState,offscreen: bool) -> bool {
 // Explicit snapshots are the only image transfer to host memory.
 fn vk_read(vk: *mut VkState) -> bool {
     unsafe {
-        let target = (*vk).target;
-        let cmd = (*vk).cmd;
-        if (*vk).stream.active || !vk_record(cmd) { return false; }
+        let target = (*vk).frame.target;
+        let cmd = (*vk).frame.cmd;
+        if (*vk).stream.active || !vk_drain(vk) || !vk_record(cmd) { return false; }
         if (*vk).readback.handle == 0 && !vk_buffer(vk,&mut (*vk).readback,(target.w*target.h*4) as usize,2) { return false; }
         let region = vk_region(target.w,target.h);
         vkCmdCopyImageToBuffer(cmd,target.handle,6,(*vk).readback.handle,1,&region);

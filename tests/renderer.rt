@@ -49,7 +49,9 @@ fn exercise(s: Surface,image: Surface,times: *mut i64) -> i32 {
             *times.add((frame+1) as usize) = ticks()-start;
             frame += 1;
         }
+        if capabilities(backend_of(s)).persistent_meshes && queued_frames(s) != 2 { return 89; }
         let result = validate_frame(s);
+        if queued_frames(s) != 0 { return 90; }
         if result != 0 { return result; }
         if option(b"--bench\0".as_ptr()) && !save_bytes(b"timings.bin\0".as_ptr(),times as *const u8,3848) { return 26; }
         if option(b"--capture\0".as_ptr()) && !snapshot(s,b"renderer.bmp\0".as_ptr()) { return 27; }
@@ -208,6 +210,53 @@ fn test_gpu(s: Surface) -> i32 {
     return 0;
 }
 
+// Mutate both CPU arrays after upload. Mix indexed and immediate draws,
+// reuse one mesh with different transforms and read only the newest frame.
+fn test_meshes(s: Surface) -> i32 {
+    let caps = capabilities(backend_of(s));
+    if !caps.persistent_meshes { return 0; }
+    if caps.frames_in_flight != 2 { return 80; }
+    unsafe {
+        let points = allocate_bytes(3*40) as *mut Vertex;
+        let indices = allocate_bytes(12) as *mut u32;
+        if (points as usize) == 0 || (indices as usize) == 0 { return 81; }
+        *points = vertex(v(-0.25,-0.25,0.0),0.0,0.0);
+        *points.add(1) = vertex(v(0.25,-0.25,0.0),1.0,0.0);
+        *points.add(2) = vertex(v(0.0,0.25,0.0),0.5,1.0);
+        *indices = 0;
+        *indices.add(1) = 1;
+        *indices.add(2) = 3;
+        let mesh = Mesh { points: points,count: 3,indices: indices,length: 3 };
+        if upload_mesh(s,mesh,solid(0xff0000)).owner != 0 { return 82; }
+        *indices.add(2) = 2;
+        let old = upload_mesh(s,mesh,solid(0xff0000));
+        if !release_mesh(s,old) || release_mesh(s,old) { return 83; }
+        let handle = upload_mesh(s,mesh,solid(0x3286dc));
+        *indices.add(1) = 0;
+        *points = *points.add(2);
+        free_bytes(points as *mut u8);
+        free_bytes(indices as *mut u8);
+        let cam = look_at(s,v(0.0,0.0,0.0),v(0.0,0.0,1.0),180.0);
+        let mut t = Transform { right: v(1.0,0.0,0.0),up: v(0.0,1.0,0.0),axis: v(0.0,0.0,1.0),origin: v(0.0,0.0,2.0) };
+        let mut i: u32 = 0;
+        while i < 33 {
+            begin_frame(s,cam,0x151000+i);
+            t.origin.x = -0.75;
+            if draw_mesh(s,old,t) || release_mesh(s,handle) || !draw_mesh(s,handle,t) { return 84; }
+            rect(s,159,89,3,3,0xff8800);
+            t.origin.x = 0.75;
+            if i%2 == 1 { t.origin.x = 1.4; }
+            if !draw_mesh(s,handle,t) || !finish_frame(s,true) { return 85; }
+            i += 1;
+        }
+        if queued_frames(s) != 2 { return 89; }
+        if !release_mesh(s,handle) || queued_frames(s) != 0 || !read_frame(s) { return 86; }
+        if *s.pixels != 0x151020 || *s.pixels.add(90*320+160) != 0xff8800 { return 87; }
+        if *s.pixels.add(90*320+92) != 0x3286dc || *s.pixels.add(90*320+227) != 0x3286dc { return 88; }
+    }
+    return 0;
+}
+
 fn main() -> i32 {
     let runtime = test_runtime();
     if runtime != 0 { return runtime; }
@@ -222,6 +271,7 @@ fn main() -> i32 {
         result = 23;
         if start_graphics(&mut device,0,&mut s,option(b"--software\0".as_ptr()),option(b"--gpu\0".as_ptr())) {
             result = exercise(s,image,times as *mut i64);
+            if result == 0 { result = test_meshes(s); }
             if result == 0 { result = test_gpu(s); }
             stop_graphics(&mut s);
         }

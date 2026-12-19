@@ -106,14 +106,68 @@ excluding offscreen frames. It does not measure when an image reaches the monito
   calls D3DCompile for shader model 5 bytecode. Author all shaders in Rattle.
   Windows Automation provides the native COM calling convention.
 
+## Frames in flight
+
+Vulkan and DirectX 12 use two frame slots. Each owns command recording
+state, dynamic vertex and transform storage, a texture upload buffer,
+texture descriptors, a color target and depth storage. Vulkan also keeps
+an acquire semaphore per slot and a presentation semaphore per swapchain
+image. DirectX 12 uses a monotonically increasing fence value per submission.
+
+`finish_frame` submits work. The next `begin_frame` waits only when it
+needs to reuse a slot whose GPU work is unfinished. The driver may still
+throttle swapchain acquisition or presentation. `queued_frames(screen)`
+counts submissions the CPU has yet to retire, including work the GPU may
+already have completed. It is useful for tests, not a GPU utilization metric.
+
+Explicit readback waits for the latest submitted image. Shader replacement,
+synchronous compute, mesh upload and mesh release also drain pending frames.
+Schedule resource changes outside the draw loop. Swapchain recreation and
+shutdown can wait for the device.
+
+## Persistent indexed meshes
+
+The [mesh API](engine/graphics/mesh.rt) stores vertices and 32-bit indices
+together in a device-local Vulkan buffer or a DirectX 12 default heap.
+Upload once between frames. The CPU arrays must be readable during upload
+and may be freed immediately afterwards. The material is fixed at upload.
+For a textured material the texture surface is borrowed and must stay valid
+until release. Textures still follow the normal per-frame upload path.
+
+```rattle
+// During loading, given an indexed Mesh and a programmable surface.
+let handle = upload_mesh(screen,mesh,solid(0x3286dc));
+if handle.owner == 0 { return false; }
+
+// Inside a frame, reuse the same geometry with two different transforms.
+begin_frame(screen,camera,0x101628);
+if !draw_mesh(screen,handle,left) || !draw_mesh(screen,handle,right) { return false; }
+if !finish_frame(screen,false) { return false; }
+
+// During unloading, before closing the device.
+return release_mesh(screen,handle);
+```
+
+Call the unsafe upload function from an unsafe block or function.
+`draw_mesh` sends one 64-byte object-to-clip matrix per draw and issues
+an indexed GPU draw. The [vertex adapter](engine/graphics/mesh_shader.rt)
+adds four instance-rate inputs to the pinned Rattle compiler's SPIR-V.
+It applies the transform before a custom vertex shader sees its usual clip
+coordinates. Existing immediate draws use the identity matrix. Updating the
+compiler's vertex ABI requires checking this adapter.
+
+Query `capabilities(backend_of(screen)).persistent_meshes` before upload.
+Use the existing `indexed` path for software and OpenGL. Handles belong to
+one live device. Releasing a mesh invalidates its copies. Closing the device
+also frees any remaining meshes. The limit is 1,024 live handles per device.
+
 ## Implementation and limits
 
-Both backends use one synchronous frame at a time, BGRA8 color and D32 depth.
-Vulkan waits for the queue and DirectX 12 waits for a fence before reusing
-resources. The CPU can still wait for GPU completion. Both share
-[vertex packing and batching](engine/graphics/stream.rt) with one source
-texture per frame, up to 262,144 vertices and 8,192 batches. Keep texture
-pixels valid until frame completion. Exceeding a limit fails the frame.
+Both backends use BGRA8 color and D32 depth. Each frame supports one
+source texture, 262,144 immediate vertices and 8,192 total draw batches.
+Persistent geometry does not consume immediate vertex capacity. Each
+`draw_mesh` consumes one batch. Immediate texture pixels must remain valid
+until `finish_frame` returns. Check the result of every draw and submission.
 Four rotated samples are available on OpenGL only.
 
 The full build links the Vulkan loader. On Windows it also imports DirectX 12,
@@ -138,6 +192,6 @@ pixels, malformed shaders, stage mismatches, transformed output and integer
 and float compute. It saves the image before the custom shader test.
 Exit 23 indicates device selection failed. Codes 50 through 56 cover the
 window and presentation checks. Codes 60 through 67 cover shader and compute
-errors. Add `--dx-debug` on Windows with Graphics Tools installed to check
+errors. Codes 80 through 90 cover mesh and queue checks. Add `--dx-debug` on Windows with Graphics Tools installed to check
 DirectX 12 errors during submission. The first error is saved to
 `dx12-error.txt` when the working directory is writable.

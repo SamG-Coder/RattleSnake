@@ -2,13 +2,33 @@
 // appends packed vertices and contiguous ranges without native API calls.
 #[repr(C)]
 #[derive(Clone, Copy)]
+struct MeshBuffer { handle: usize,memory: usize }
+#[repr(C)]
+#[derive(Clone, Copy)]
 struct PackedVertex { x: f32,y: f32,z: f32,w: f32,color: u32,u: f32,t: f32,weight: f32 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct DrawRange { pipe: usize,first: u32,count: u32 }
+struct DrawRange { pipe: usize,first: u32,count: u32,buffer: usize,index_offset: usize }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MatrixRow { x: f32,y: f32,z: f32,w: f32 }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MeshMatrix { x: MatrixRow,y: MatrixRow,z: MatrixRow,w: MatrixRow }
+
+// The final 512 KiB of each frame's dynamic vertex buffer holds matrix rows.
+// Immediate draws already carry clip coordinates and share the identity at 0.
+fn frame_bytes() -> usize { return 32*262144+64*8193; }
+fn frame_matrix(stream0: usize,index: usize,m: MeshMatrix) {
+    unsafe {
+        let p = (stream0+32*262144) as *mut MeshMatrix;
+        *p.add(index) = m;
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct DrawStream {
+    meshes: usize,generation: usize,
     mapped: usize,w: i32,h: i32,
     opaque: usize,transparent: usize,overlay: usize,
     camera: Camera,draws: *mut u8,batches: usize,tw: i32,th: i32,
@@ -18,6 +38,8 @@ struct DrawStream {
 
 fn stream_begin(stream: *mut DrawStream,cam: Camera,rgb: u32) {
     unsafe {
+        frame_matrix((*stream).mapped,0,MeshMatrix { x: MatrixRow { x: 1.0 },y: MatrixRow { y: 1.0 },
+            z: MatrixRow { z: 1.0 },w: MatrixRow { w: 1.0 } });
         (*stream).active = true;
         (*stream).camera = cam;
         (*stream).clear = rgb;
@@ -35,7 +57,7 @@ fn stream_reserve(stream: *mut DrawStream,pipe: usize,n: u32) -> bool {
         }
         let list = (*stream).draws as *mut DrawRange;
         let count = (*stream).batches;
-        if count > 0 && (*list.add(count-1)).pipe == pipe {
+        if count > 0 && (*list.add(count-1)).buffer == 0 && (*list.add(count-1)).pipe == pipe {
             (*list.add(count-1)).count += n;
         } else {
             if count == 8192 { (*stream).failed = true; return false; }

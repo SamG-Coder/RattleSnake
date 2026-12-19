@@ -1,7 +1,7 @@
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct ClearColor { r: f32,g: f32,b: f32,a: f32 }
-// One in-flight command buffer. Acquire is consumed before queue idle.
+// Each frame slot owns its acquire semaphore until the submission fence signals.
 // Presentation wait semaphores belong to images, not to frame indices.
 fn drop_chain(dev: usize,s: *mut SwapState) {
     unsafe {
@@ -16,7 +16,6 @@ fn drop_chain(dev: usize,s: *mut SwapState) {
             (*s).ready = 0 as *mut usize;
         }
         if ((*s).images as usize) != 0 { free_bytes((*s).images as *mut u8); (*s).images = 0 as *mut usize; }
-        if (*s).available != 0 { vkDestroySemaphore(dev,(*s).available,0); (*s).available = 0; }
         if (*s).chain != 0 { vkDestroySwapchainKHR(dev,(*s).chain,0); (*s).chain = 0; }
     }
 }
@@ -76,7 +75,6 @@ fn rebuild_chain(vk: *mut VkState,size: Rect) -> bool {
         if ((*s).images as usize) == 0 || ((*s).ready as usize) == 0 { return false; }
         if vkGetSwapchainImagesKHR(dev,(*s).chain,&mut count,(*s).images as usize) != 0 { return false; }
         let sem = SemaphoreInfo { kind: 9 };
-        if vkCreateSemaphore(dev,&sem,0,&mut (*s).available) != 0 { return false; }
         i = 0;
         while i < (count as usize) {
             if vkCreateSemaphore(dev,&sem,0,(*s).ready.add(i)) != 0 { return false; }
@@ -89,30 +87,30 @@ fn rebuild_chain(vk: *mut VkState,size: Rect) -> bool {
     }
 }
 
-fn submit_target(cmd: usize,queue: usize) -> bool {
+fn submit_target(vk: *mut VkState,cmd: usize) -> bool {
     unsafe {
         let info = VkSubmitInfo { sType: 4,commandBufferCount: 1,pCommandBuffers: (&cmd as usize) };
-        return vkEndCommandBuffer(cmd) == 0 && vkQueueSubmit(queue,1,&info,0) == 0 && vkQueueWaitIdle(queue) == 0;
+        return vk_enqueue(vk,&info);
     }
 }
 
 fn vk_present(vk: *mut VkState,offscreen: bool) -> bool {
     unsafe {
         let s = &mut (*vk).swap;
-        let cmd = (*vk).cmd;
+        let cmd = (*vk).frame.cmd;
         let queue = (*vk).queue;
-        if offscreen || (*s).window == 0 { return submit_target(cmd,queue); }
+        if offscreen || (*s).window == 0 { return submit_target(vk,cmd); }
         let size = drawable_size((*s).window);
-        if size.right <= 0 || size.bottom <= 0 { return submit_target(cmd,queue); }
+        if size.right <= 0 || size.bottom <= 0 { return submit_target(vk,cmd); }
         if (*s).chain == 0 || (*s).dirty || (*s).width != (size.right as u32) || (*s).height != (size.bottom as u32) {
             if !rebuild_chain(vk,size) { return false; }
-            if (*s).dirty { return submit_target(cmd,queue); }
+            if (*s).dirty { return submit_target(vk,cmd); }
         }
         let mut index: u32 = 0;
-        let acquired = vkAcquireNextImageKHR((*vk).device,(*s).chain,1000000000,(*s).available,0,&mut index);
+        let acquired = vkAcquireNextImageKHR((*vk).device,(*s).chain,1000000000,(*vk).frame.available,0,&mut index);
         if acquired == -1000001004 || acquired == 2 {
             (*s).dirty = true;
-            return submit_target(cmd,queue);
+            return submit_target(vk,cmd);
         }
         if acquired != 0 && acquired != 1000001003 { return false; }
         let image = *(*s).images.add(index as usize);
@@ -121,7 +119,7 @@ fn vk_present(vk: *mut VkState,offscreen: bool) -> bool {
         let mut barrier = VkImageMemoryBarrier { sType: 45,dstAccessMask: 0x1000,newLayout: 7,
             srcQueueFamilyIndex: 0xffffffff,dstQueueFamilyIndex: 0xffffffff,image: image,subresourceRange: range };
         vkCmdPipelineBarrier(cmd,0x1000,0x1000,0,0,0,0,0,1,(&barrier as usize));
-        let t = (*vk).target;
+        let t = (*vk).frame.target;
         let width = (*s).width as i32;
         let height = (*s).height as i32;
         let w = greater(1,lesser(width,height*t.w/t.h));
@@ -146,11 +144,10 @@ fn vk_present(vk: *mut VkState,offscreen: bool) -> bool {
         vkCmdPipelineBarrier(cmd,0x1000,0x2000,0,0,0,0,0,1,(&barrier as usize));
         let stage: u32 = 0x1000;
         let submit0 = VkSubmitInfo { sType: 4,commandBufferCount: 1,pCommandBuffers: (&cmd as usize),waitSemaphoreCount: 1,
-            pWaitSemaphores: (&(*s).available as usize),pWaitDstStageMask: (&stage as usize),signalSemaphoreCount: 1,pSignalSemaphores: (&ready as usize) };
-        if vkEndCommandBuffer(cmd) != 0 || vkQueueSubmit(queue,1,&submit0,0) != 0 { return false; }
+            pWaitSemaphores: (&(*vk).frame.available as usize),pWaitDstStageMask: (&stage as usize),signalSemaphoreCount: 1,pSignalSemaphores: (&ready as usize) };
+        if !vk_enqueue(vk,&submit0) { return false; }
         let present0 = PresentInfo { kind: 1000001001,count: 1,wait: (&ready as usize),chains: 1,chain: (&(*s).chain as usize),index: (&index as usize) };
         let result = vkQueuePresentKHR(queue,&present0);
-        if vkQueueWaitIdle(queue) != 0 { return false; }
         (*s).dirty = acquired == 1000001003 || result == -1000001004 || result == 1000001003;
         if result == 0 || result == 1000001003 { (*s).frames += 1; }
         return result == 0 || result == -1000001004 || result == 1000001003;

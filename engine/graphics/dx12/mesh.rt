@@ -1,0 +1,31 @@
+fn dx_mesh_drop(dx: *mut DxState,b: MeshBuffer) { dx_drop(b.handle); }
+
+fn dx_mesh_upload(dx: *mut DxState,data: *const u32,n: usize) -> MeshBuffer {
+    let none = MeshBuffer { handle: 0 };
+    unsafe {
+        if !dx_drain(dx) { return none; }
+        let staging = dx_resource((*dx).dev,2,n,1,0,0,0xac3);
+        let buffer = dx_resource((*dx).dev,1,n,1,0,0,1024);
+        let p = dx_map(staging) as *mut u32;
+        let mut ok = buffer != 0 && (p as usize) != 0 && dx_record(dx);
+        if ok {
+            let mut i: usize = 0;
+            while i < n/4 { *p.add(i) = *data.add(i); i += 1; }
+            dxUnmap(staging,0,0);
+            let list = (*dx).frame.list;
+            dxCopyBufferRegion(list,buffer,0,staging,0,n);
+            // COPY_DEST to VERTEX_AND_CONSTANT_BUFFER | INDEX_BUFFER.
+            dx_barrier(list,buffer,1024,3);
+            ok = dx_submit(dx);
+        }
+        dx_drop(staging);
+        if !ok { dx_drop(buffer); return none; }
+        return MeshBuffer { handle: buffer,memory: dxGetGPUVirtualAddress(buffer) };
+    }
+}
+
+// ID3D12GraphicsCommandList::IASetIndexBuffer and DrawIndexedInstanced.
+fn dx_indexed(list: usize,view0: usize,count: u32,instance: usize) {
+    dx_call(list,43,1,DxWords { a: view0 },false);
+    dx_call(list,13,5,DxWords { a: count,b: 1,e: instance },false);
+}

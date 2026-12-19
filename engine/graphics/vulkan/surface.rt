@@ -1,6 +1,6 @@
 #[derive(Clone, Copy)]
 struct SwapState {
-    window: usize, surface: usize, chain: usize, available: usize,
+    window: usize, surface: usize, chain: usize,
     images: *mut usize, ready: *mut usize, count: u32,
     width: u32, height: u32, dirty: bool,filter: u32,frames: usize,
 }

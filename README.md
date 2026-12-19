@@ -138,6 +138,14 @@ allows Mesa software drivers. --gpu rejects known software renderer names.
 Use --info with the renderer test to record the actual driver. A name check
 alone cannot prove hardware acceleration on every driver.
 
+## GPU resources
+
+Vulkan and DirectX 12 support two frames in flight and persistent indexed
+meshes. Use [upload_mesh, draw_mesh and release_mesh](GPU.md#persistent-indexed-meshes)
+to reuse geometry across frames. The existing immediate drawing API remains
+available on every backend. See [frame synchronization](GPU.md#frames-in-flight)
+for operations that wait for pending work.
+
 ## Limits and ownership
 
 - One current context per application. Vulkan letterboxes resized windows. DXGI stretches the logical image.

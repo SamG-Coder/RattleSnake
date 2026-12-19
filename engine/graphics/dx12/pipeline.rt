@@ -25,7 +25,7 @@ struct DxDepth { test: u32,write: u32,compare: u32,stencil: u32,masks: u32,front
 struct DxInput { semantic: usize,index: u32,format: u32,slot: u32,offset: u32,kind: u32,step: u32 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct DxLayout { pos: DxInput,color: DxInput,uv: DxInput }
+struct DxLayout { pos: DxInput,color: DxInput,uv: DxInput,x: DxInput,y: DxInput,z: DxInput,w: DxInput }
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct DxWordsHalf { a: usize,b: usize,c: usize,d: usize }
@@ -50,13 +50,17 @@ fn dx_pipe(dx: *mut DxState,vs: usize,ps: usize,test: u32,write: u32) -> usize {
         let name = b"TEXCOORD\0".as_ptr() as usize;
         let layout = DxLayout { pos: DxInput { semantic: name,format: 2 },
             color: DxInput { semantic: name,index: 1,format: 28,offset: 16 },
-            uv: DxInput { semantic: name,index: 2,format: 6,offset: 20 } };
+            uv: DxInput { semantic: name,index: 2,format: 6,offset: 20 },
+            x: DxInput { semantic: name,index: 3,format: 2,slot: 1,offset: 0,kind: 1,step: 1 },
+            y: DxInput { semantic: name,index: 4,format: 2,slot: 1,offset: 16,kind: 1,step: 1 },
+            z: DxInput { semantic: name,index: 5,format: 2,slot: 1,offset: 32,kind: 1,step: 1 },
+            w: DxInput { semantic: name,index: 6,format: 2,slot: 1,offset: 48,kind: 1,step: 1 } };
         let keep = DxStencil { fail: 1,depth: 1,pass: 1,compare: 8 };
         let desc = DxPipeline { root: (*dx).root,vs: dx_code(vs),ps: dx_code(ps),
             blend: DxBlend { enable: 1,src: 5,dst: 6,op: 1,alpha: 2,other: 6,combine: 1,logicOp: 4,mask: 15 },
             mask: 0xffffffff,raster: DxRaster { fill: 3,cull: 1,clip: 1 },
             depth: DxDepth { test: test,write: write,compare: 2,masks: 65535,front: keep,back: keep },
-            layout: (&layout as usize),count: 3,topology: 3,targets: 1,format: 87,depthFormat: 40,samples: 1 };
+            layout: (&layout as usize),count: 7,topology: 3,targets: 1,format: 87,depthFormat: 40,samples: 1 };
         let id = iid_ID3D12PipelineState();
         let mut pipe: usize = 0;
         dxCreateGraphicsPipelineState((*dx).dev,(&desc as usize),(&id as usize),(&pipe as usize));
@@ -66,8 +70,10 @@ fn dx_pipe(dx: *mut DxState,vs: usize,ps: usize,test: u32,write: u32) -> usize {
 
 fn dx_program(dx: *mut DxState,vertex: GpuCode,fragment: GpuCode) -> bool {
     unsafe {
-        if (*dx).stream.active || vertex.stage != 0 || fragment.stage != 4 { return false; }
-        let vs = dx_shader(vertex,b"vs_5_0\0".as_ptr());
+        if (*dx).stream.active || !dx_drain(dx) || vertex.stage != 0 || fragment.stage != 4 { return false; }
+        let mut transformed = mesh_vertex(vertex);
+        let vs = dx_shader(transformed,b"vs_5_0\0".as_ptr());
+        release_gpu(&mut transformed);
         let ps = dx_shader(fragment,b"ps_5_0\0".as_ptr());
         if vs == 0 || ps == 0 { dx_drop(vs); dx_drop(ps); return false; }
         let a = dx_pipe(dx,vs,ps,1,1);
@@ -88,7 +94,7 @@ fn dx_program(dx: *mut DxState,vertex: GpuCode,fragment: GpuCode) -> bool {
 
 fn dx_dispatch(dx: *mut DxState,code: GpuCode,values: *mut u32,count: usize) -> bool {
     unsafe {
-        if (*dx).stream.active || code.stage != 5 || count == 0 || count > 65535 || (values as usize) == 0 { return false; }
+        if (*dx).stream.active || !dx_drain(dx) || code.stage != 5 || count == 0 || count > 65535 || (values as usize) == 0 { return false; }
         let cs = dx_shader(code,b"cs_5_0\0".as_ptr());
         if cs == 0 { return false; }
         let desc = DxCompute { root: (*dx).kernel,shader: dx_code(cs) };
@@ -107,7 +113,7 @@ fn dx_dispatch(dx: *mut DxState,code: GpuCode,values: *mut u32,count: usize) -> 
             let mut i: usize = 0;
             while i < count { *p.add(i) = *values.add(i); i += 1; }
             dxUnmap(upload,0,0);
-            let list = (*dx).list;
+            let list = (*dx).frame.list;
             dxCopyBufferRegion(list,work,0,upload,0,n);
             dx_barrier(list,work,1024,8);
             dxSetPipelineState(list,pipe);

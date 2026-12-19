@@ -10,12 +10,14 @@ pub fn metal_backend() -> Backend { return Backend { id: 5 }; }
 
 #[derive(Clone, Copy)]
 pub struct Capabilities {
-    implemented: bool, shaders: bool,compute: bool,four_samples: bool,direct_present: bool,
+    frames_in_flight: u32,persistent_meshes: bool,implemented: bool, shaders: bool,compute: bool,four_samples: bool,direct_present: bool,
 }
 
 pub fn capabilities(b: Backend) -> Capabilities {
     let programmable = b.id == 3 || (b.id == 4 && dx_supported());
-    return Capabilities { implemented: b.id >= 1 && b.id <= 2 || programmable,
+    let mut frames: u32 = 1;
+    if programmable { frames = 2; }
+    return Capabilities { frames_in_flight: frames,persistent_meshes: programmable,implemented: b.id >= 1 && b.id <= 2 || programmable,
         shaders: programmable,compute: programmable,four_samples: b.id == 2,direct_present: b.id == 2 || programmable };
 }
 

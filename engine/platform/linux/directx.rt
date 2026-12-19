@@ -7,3 +7,8 @@ fn dx_finish(dx: *mut DxState,offscreen: bool) -> bool { return false; }
 fn dx_read(dx: *mut DxState) -> bool { return false; }
 fn dx_program(dx: *mut DxState,vs: GpuCode,fs: GpuCode) -> bool { return false; }
 fn dx_dispatch(dx: *mut DxState,code: GpuCode,values: *mut u32,count: usize) -> bool { return false; }
+fn dx_rotate(dx: *mut DxState) -> bool { return false; }
+fn dx_drain(dx: *mut DxState) -> bool { return false; }
+fn dx_mesh_drop(dx: *mut DxState,b: MeshBuffer) {}
+fn dx_mesh_upload(dx: *mut DxState,data: *const u32,n: usize) -> MeshBuffer { return MeshBuffer { handle: 0 }; }
+fn dx_queued(dx: *mut DxState) -> u32 { return 0; }

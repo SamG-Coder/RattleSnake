@@ -97,6 +97,7 @@ pub fn stop_graphics(s: *mut Surface) {
     unsafe {
         if !hardware(*s) { return; }
         let d = (*s).device;
+        release_meshes(*s);
         if (*d).backend.id == 4 { dx_release((*d).state as *mut DxState); }
         if (*d).backend.id == 3 { vk_release((*d).state as *mut VkState); }
         if (*d).backend.id == 2 {
@@ -111,7 +112,17 @@ pub fn stop_graphics(s: *mut Surface) {
 pub fn begin_frame(s: Surface,cam: Camera,rgb: u32) {
     let b = backend_of(s);
     unsafe {
-        if b.id == 3 || b.id == 4 { stream_begin((*s.device).state as *mut DrawStream,cam,rgb); return; }
+        if b.id == 3 || b.id == 4 {
+            let state = (*s.device).state;
+            let stream = state as *mut DrawStream;
+            if (*stream).active || (b.id == 3 && !vk_rotate(state as *mut VkState))
+                || (b.id == 4 && !dx_rotate(state as *mut DxState)) {
+                (*stream).failed = true;
+                return;
+            }
+            stream_begin(stream,cam,rgb);
+            return;
+        }
         if b.id == 2 { gl_begin((*s.device).state as *mut GlState,cam,rgb); return; }
     }
     clear(s,rgb);
@@ -125,6 +136,16 @@ pub fn finish_frame(s: Surface,offscreen: bool) -> bool {
         if b.id == 2 { return gl_end((*s.device).state as *mut GlState,offscreen); }
     }
     return true;
+}
+
+// Submitted slots that have not yet been retired by the CPU. A completed
+// fence still counts until the slot is reused or explicitly synchronized.
+pub fn queued_frames(s: Surface) -> u32 {
+    unsafe {
+        if backend_of(s).id == 3 { return vk_queued((*s.device).state as *mut VkState); }
+        if backend_of(s).id == 4 { return dx_queued((*s.device).state as *mut DxState); }
+    }
+    return 0;
 }
 
 // Counts accepted swapchain presents. Offscreen and skipped frames do not count.

@@ -36,7 +36,7 @@ fn vk_framebuffer(vk: *mut VkState,w: i32,h: i32) -> bool {
     unsafe {
         let dev = (*vk).device;
         // B8G8R8A8_UNORM matches the shared top-down pixel buffer.
-        if !vk_target(vk,&mut (*vk).target,w,h,44,17,1) || !vk_target(vk,&mut (*vk).depth,w,h,126,32,2) { return false; }
+        if !vk_target(vk,&mut (*vk).frame.target,w,h,44,17,1) || !vk_target(vk,&mut (*vk).frame.depth,w,h,126,32,2) { return false; }
         let attachments = VkAttachments {
             color: VkAttachmentDescription { format: 44,samples: 1,loadOp: 1,storeOp: 0,stencilLoadOp: 2,stencilStoreOp: 1,finalLayout: 6 },
             depth: VkAttachmentDescription { format: 126,samples: 1,loadOp: 1,storeOp: 1,stencilLoadOp: 2,stencilStoreOp: 1,finalLayout: 3 } };
@@ -47,13 +47,13 @@ fn vk_framebuffer(vk: *mut VkState,w: i32,h: i32) -> bool {
             srcStageMask: 0x400,dstStageMask: 0x1000,srcAccessMask: 0x100,dstAccessMask: 0x800 };
         let info = VkRenderPassCreateInfo { sType: 38,attachmentCount: 2,pAttachments: (&attachments as usize),
             subpassCount: 1,pSubpasses: (&subpass as usize),dependencyCount: 1,pDependencies: (&barrier as usize) };
-        if vkCreateRenderPass(dev,&info,0,&mut (*vk).pass) != 0 { return false; }
-        let views = VkViews { color: (*vk).target.view,depth: (*vk).depth.view };
-        let fb = VkFramebufferCreateInfo { sType: 37,renderPass: (*vk).pass,attachmentCount: 2,
+        if vkCreateRenderPass(dev,&info,0,&mut (*vk).frame.pass) != 0 { return false; }
+        let views = VkViews { color: (*vk).frame.target.view,depth: (*vk).frame.depth.view };
+        let fb = VkFramebufferCreateInfo { sType: 37,renderPass: (*vk).frame.pass,attachmentCount: 2,
             pAttachments: (&views as usize),width: w as u32,height: h as u32,layers: 1 };
-        if vkCreateFramebuffer(dev,&fb,0,&mut (*vk).fb) != 0 { return false; }
+        if vkCreateFramebuffer(dev,&fb,0,&mut (*vk).frame.fb) != 0 { return false; }
         let sampler = VkSamplerCreateInfo { sType: 31,magFilter: 1,minFilter: 1,addressModeU: 2,addressModeV: 2,addressModeW: 2 };
-        return vkCreateSampler(dev,&sampler,0,&mut (*vk).sampler) == 0;
+        return vkCreateSampler(dev,&sampler,0,&mut (*vk).frame.sampler) == 0;
     }
 }
 
@@ -66,26 +66,26 @@ fn vk_region(w: i32,h: i32) -> VkBufferImageCopy {
 fn vk_texture(vk: *mut VkState,pixels: *const u32,w: i32,h: i32) -> bool {
     unsafe {
         let dev = (*vk).device;
-        let cmd = (*vk).cmd;
+        let cmd = (*vk).frame.cmd;
         let n = (w*h) as usize;
         if n == 0 || n > 16777216 { return false; }
-        if (*vk).texture.w != w || (*vk).texture.h != h {
-            vk_drop_target(dev,&mut (*vk).texture);
-            vk_drop_buffer(dev,&mut (*vk).upload);
-            if !vk_target(vk,&mut (*vk).texture,w,h,44,6,1) || !vk_buffer(vk,&mut (*vk).upload,n*4,1) { return false; }
-            let desc = VkDescriptorImageInfo { sampler: (*vk).sampler,imageView: (*vk).texture.view,imageLayout: 5 };
-            let write = VkWriteDescriptorSet { sType: 35,dstSet: (*vk).graphics.set,descriptorCount: 1,descriptorType: 1,pImageInfo: (&desc as usize) };
+        if (*vk).frame.texture.w != w || (*vk).frame.texture.h != h {
+            vk_drop_target(dev,&mut (*vk).frame.texture);
+            vk_drop_buffer(dev,&mut (*vk).frame.upload);
+            if !vk_target(vk,&mut (*vk).frame.texture,w,h,44,6,1) || !vk_buffer(vk,&mut (*vk).frame.upload,n*4,1) { return false; }
+            let desc = VkDescriptorImageInfo { sampler: (*vk).frame.sampler,imageView: (*vk).frame.texture.view,imageLayout: 5 };
+            let write = VkWriteDescriptorSet { sType: 35,dstSet: (*vk).frame.graphics.set,descriptorCount: 1,descriptorType: 1,pImageInfo: (&desc as usize) };
             vkUpdateDescriptorSets(dev,1,&write,0,0);
         }
-        let data = (*vk).upload.mapped as *mut u32;
+        let data = (*vk).frame.upload.mapped as *mut u32;
         let mut i: usize = 0;
         while i < n { *data.add(i) = *pixels.add(i) | 0xff000000; i += 1; }
         let range = VkImageSubresourceRange { aspectMask: 1,levelCount: 1,layerCount: 1 };
         let mut barrier = VkImageMemoryBarrier { sType: 45,dstAccessMask: 0x1000,newLayout: 7,
-            srcQueueFamilyIndex: 0xffffffff,dstQueueFamilyIndex: 0xffffffff,image: (*vk).texture.handle,subresourceRange: range };
+            srcQueueFamilyIndex: 0xffffffff,dstQueueFamilyIndex: 0xffffffff,image: (*vk).frame.texture.handle,subresourceRange: range };
         vkCmdPipelineBarrier(cmd,1,0x1000,0,0,0,0,0,1,(&barrier as usize));
         let region = vk_region(w,h);
-        vkCmdCopyBufferToImage(cmd,(*vk).upload.handle,(*vk).texture.handle,7,1,&region);
+        vkCmdCopyBufferToImage(cmd,(*vk).frame.upload.handle,(*vk).frame.texture.handle,7,1,&region);
         barrier.oldLayout = 7;
         barrier.newLayout = 5;
         barrier.srcAccessMask = 0x1000;

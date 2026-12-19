@@ -42,9 +42,6 @@ pub fn face(s: Surface, cam: Camera, a: V3, b: V3, c: V3, color: u32) {
     triangle(s,cam,vertex(a,0.0,0.0),vertex(b,1.0,0.0),vertex(c,0.0,1.0),solid(color));
 }
 
-#[derive(Clone, Copy)]
-pub struct Transform { origin: V3, right: V3, up: V3, axis: V3 }
-
 pub fn transform(t: Transform, p: V3) -> V3 {
     return plus(t.origin, plus(scale(t.right,p.x),plus(scale(t.up,p.y),scale(t.axis,p.z))));
 }
@@ -52,9 +49,6 @@ pub fn transform(t: Transform, p: V3) -> V3 {
 fn placed(t: Transform, a: Vertex) -> Vertex {
     return vertex(transform(t,a.p),a.u,a.t);
 }
-
-#[derive(Clone, Copy)]
-pub struct Mesh { points: *const Vertex, count: usize, indices: *const u32, length: usize }
 
 // The caller owns both buffers. Validate the entire index stream before drawing.
 pub unsafe fn indexed(s: Surface, cam: Camera, mesh: Mesh, t: Transform, mat: Paint) -> bool {

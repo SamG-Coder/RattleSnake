@@ -59,19 +59,19 @@ fn dx_targets(dx: *mut DxState) -> bool {
         let dev = (*dx).dev;
         let w = (*dx).stream.w as usize;
         let h = (*dx).stream.h as u32;
-        (*dx).color = dx_resource(dev,1,w,h,87,1,4);
-        (*dx).depth = dx_resource(dev,1,w,h,40,2,16);
-        (*dx).vertices = dx_resource(dev,2,32*262144,1,0,0,0xac3);
-        (*dx).stream.mapped = dx_map((*dx).vertices);
-        (*dx).rtv = dx_heap(dev,2,0);
-        (*dx).dsv = dx_heap(dev,3,0);
-        (*dx).srv = dx_heap(dev,0,1);
-        if (*dx).color == 0 || (*dx).depth == 0 || (*dx).stream.mapped == 0 || (*dx).rtv == 0 || (*dx).dsv == 0 || (*dx).srv == 0 { return false; }
-        (*dx).rt = dx_handle((*dx).rtv);
-        (*dx).ds = dx_handle((*dx).dsv);
-        dxGetGPUDescriptorHandleForHeapStart((*dx).srv,(&mut (*dx).table as usize));
-        dxCreateRenderTargetView(dev,(*dx).color,0,(*dx).rt);
-        dxCreateDepthStencilView(dev,(*dx).depth,0,(*dx).ds);
+        (*dx).frame.color = dx_resource(dev,1,w,h,87,1,4);
+        (*dx).frame.depth = dx_resource(dev,1,w,h,40,2,16);
+        (*dx).frame.vertices = dx_resource(dev,2,frame_bytes(),1,0,0,0xac3);
+        (*dx).frame.mapped = dx_map((*dx).frame.vertices);
+        (*dx).frame.rtv = dx_heap(dev,2,0);
+        (*dx).frame.dsv = dx_heap(dev,3,0);
+        (*dx).frame.srv = dx_heap(dev,0,1);
+        if (*dx).frame.color == 0 || (*dx).frame.depth == 0 || (*dx).frame.mapped == 0 || (*dx).frame.rtv == 0 || (*dx).frame.dsv == 0 || (*dx).frame.srv == 0 { return false; }
+        (*dx).frame.rt = dx_handle((*dx).frame.rtv);
+        (*dx).frame.ds = dx_handle((*dx).frame.dsv);
+        dxGetGPUDescriptorHandleForHeapStart((*dx).frame.srv,(&mut (*dx).frame.table as usize));
+        dxCreateRenderTargetView(dev,(*dx).frame.color,0,(*dx).frame.rt);
+        dxCreateDepthStencilView(dev,(*dx).frame.depth,0,(*dx).frame.ds);
         return true;
     }
 }
@@ -82,16 +82,16 @@ fn dx_footprint(buffer: usize,w: u32,h: u32) -> DxLocation {
 
 fn dx_read(dx: *mut DxState) -> bool {
     unsafe {
-        if (*dx).stream.active { return false; }
+        if (*dx).stream.active || !dx_drain(dx) { return false; }
         let mut dst = dx_footprint(0,(*dx).stream.w as u32,(*dx).stream.h as u32);
-        let src = DxLocation { resource: (*dx).color };
+        let src = DxLocation { resource: (*dx).frame.color };
         dst.resource = dx_resource((*dx).dev,3,(dst.pitch as usize)*dst.h,1,0,0,1024);
         if dst.resource == 0 { return false; }
         let mut ok = dx_record(dx);
         if ok {
-            dx_barrier((*dx).list,(*dx).color,4,2048);
-            dxCopyTextureRegion((*dx).list,(&dst as usize),0,0,0,(&src as usize),0);
-            dx_barrier((*dx).list,(*dx).color,2048,4);
+            dx_barrier((*dx).frame.list,(*dx).frame.color,4,2048);
+            dxCopyTextureRegion((*dx).frame.list,(&dst as usize),0,0,0,(&src as usize),0);
+            dx_barrier((*dx).frame.list,(*dx).frame.color,2048,4);
             ok = dx_submit(dx);
         }
         if ok {

@@ -1,0 +1,66 @@
+// Adapt the pinned Rattle vertex ABI to accept four instance-rate rows.
+// Transform object space into the clip coordinates expected by user shaders.
+// All new IDs start at the module bound. Reject an unfamiliar compiler ABI.
+fn mesh_vertex(code: GpuCode) -> GpuCode {
+    let none = GpuCode { count: 0 };
+    if code.stage != 0 || code.count < 5 || code.count > 16384 { return none; }
+    unsafe {
+        let words = allocate_bytes(4*16384) as *mut u32;
+        if (words as usize) == 0 { return none; }
+        let mut out0 = GpuParser { words: words,function: true };
+        let base = *code.words.add(3);
+        let mut i: usize = 0;
+        while i < 5 { gpu_word(&mut out0,*code.words.add(i)); i += 1; }
+        *words.add(3) = base+13;
+        let mut entry = false;
+        let mut declared = false;
+        let mut loaded = false;
+        while i < code.count && !out0.failed {
+            let op = code.words.add(i);
+            let n = (*op >> 16) as usize;
+            let kind = *op & 65535;
+            if n == 0 || i+n > code.count { out0.failed = true; break; }
+            if kind == 54 && !declared {
+                let mut j: u32 = 0;
+                while j < 4 {
+                    gpu_op4(&mut out0,59,5,base+j,1);
+                    j += 1;
+                }
+                declared = true;
+            }
+            if kind == 15 && n == 11 && *op.add(1) == 0 {
+                gpu_word(&mut out0,(15<<16)|15);
+                let mut j: usize = 1;
+                while j < n { gpu_word(&mut out0,*op.add(j)); j += 1; }
+                let mut row: u32 = 0;
+                while row < 4 { gpu_word(&mut out0,base+row); row += 1; }
+                row = 0;
+                while row < 4 {
+                    gpu_op4(&mut out0,71,base+row,30,3+row);
+                    row += 1;
+                }
+                entry = true;
+            } else if kind == 61 && n == 4 && *op.add(1) == 4 && *op.add(2) == 13 && *op.add(3) == 7 {
+                // Load position, dot with each row, reconstruct original position ID.
+                gpu_op4(&mut out0,61,4,base+4,7);
+                let mut row: u32 = 0;
+                while row < 4 {
+                    gpu_op4(&mut out0,61,4,base+5+row,base+row);
+                    gpu_op5(&mut out0,148,3,base+9+row,base+4,base+5+row);
+                    row += 1;
+                }
+                gpu_op7(&mut out0,80,4,13,base+9,base+10,base+11,base+12);
+                loaded = true;
+            } else {
+                let mut j: usize = 0;
+                while j < n { gpu_word(&mut out0,*op.add(j)); j += 1; }
+            }
+            i += n;
+        }
+        if out0.failed || !entry || !declared || !loaded {
+            free_bytes(words as *mut u8);
+            return none;
+        }
+        return GpuCode { words: words,count: out0.body,stage: 0 };
+    }
+}

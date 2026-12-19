@@ -1,0 +1,166 @@
+#[derive(Clone, Copy)]
+pub struct Transform { origin: V3, right: V3, up: V3, axis: V3 }
+#[derive(Clone, Copy)]
+pub struct Mesh { points: *const Vertex, count: usize, indices: *const u32, length: usize }
+
+// Handles are scoped to a live device. A generation check invalidates copies
+// when a slot is released. The native buffer contains vertices then u32 indices.
+#[derive(Clone, Copy)]
+pub struct GpuMesh { owner: usize,slot: usize,generation: usize }
+#[derive(Clone, Copy)]
+struct MeshEntry {
+    buffer: MeshBuffer,offset: usize,count: u32,generation: usize,paint: Paint,
+}
+
+fn mesh_stream(s: Surface) -> *mut DrawStream {
+    unsafe {
+        if hardware(s) && capabilities((*s.device).backend).persistent_meshes {
+            return (*s.device).state as *mut DrawStream;
+        }
+    }
+    return 0 as *mut DrawStream;
+}
+
+fn mesh_lookup(stream: *mut DrawStream,m: GpuMesh) -> *mut MeshEntry {
+    unsafe {
+        if (stream as usize) != 0 && m.owner == (stream as usize) && m.slot < 1024 && (*stream).meshes != 0 {
+            let e = ((*stream).meshes as *mut MeshEntry).add(m.slot);
+            if (*e).buffer.handle != 0 && (*e).generation == m.generation { return e; }
+        }
+    }
+    return 0 as *mut MeshEntry;
+}
+
+// Upload between frames. Source arrays may be freed on return. A textured
+// material borrows its source surface for the lifetime of the mesh.
+pub unsafe fn upload_mesh(s: Surface,mesh: Mesh,paint: Paint) -> GpuMesh {
+    let none = GpuMesh { owner: 0 };
+    let stream = mesh_stream(s);
+    if (stream as usize) == 0 || (*stream).active || mesh.count == 0 || mesh.count > 16777216
+        || mesh.length == 0 || mesh.length > 50331648 || mesh.length%3 != 0
+        || (mesh.points as usize) == 0 || (mesh.indices as usize) == 0 { return none; }
+    let mut i: usize = 0;
+    while i < mesh.length {
+        if (*mesh.indices.add(i) as usize) >= mesh.count { return none; }
+        i += 1;
+    }
+    if (*stream).meshes == 0 {
+        (*stream).meshes = allocate_bytes(1024*128) as usize;
+        if (*stream).meshes == 0 { return none; }
+    }
+    let entries = (*stream).meshes as *mut MeshEntry;
+    let mut slot: usize = 0;
+    while slot < 1024 && (*entries.add(slot)).buffer.handle != 0 { slot += 1; }
+    if slot == 1024 { return none; }
+    let offset = mesh.count*32;
+    let size = offset+mesh.length*4;
+    let data = allocate_bytes(size);
+    if (data as usize) == 0 { return none; }
+    let mut color = paint.color;
+    let mut weight: f32 = 0.0;
+    if paint.texture.w > 0 { color = 0xffffff; weight = 1.0; }
+    let col = rgba(color,limit(paint.opacity,0.0,1.0));
+    i = 0;
+    while i < mesh.count {
+        let p = *mesh.points.add(i);
+        *(data as *mut PackedVertex).add(i) = PackedVertex { x: p.p.x as f32,y: p.p.y as f32,z: p.p.z as f32,
+            w: 1.0,color: col,u: p.u as f32,t: p.t as f32,weight: weight };
+        i += 1;
+    }
+    i = 0;
+    while i < mesh.length {
+        *(data.add(offset) as *mut u32).add(i) = *mesh.indices.add(i);
+        i += 1;
+    }
+    let mut b = MeshBuffer { handle: 0 };
+    if (*s.device).backend.id == 3 {
+        b = vk_mesh_upload(stream as *mut VkState,data as *const u32,size);
+    } else {
+        b = dx_mesh_upload(stream as *mut DxState,data as *const u32,size);
+    }
+    free_bytes(data);
+    if b.handle == 0 { return none; }
+    (*stream).generation += 1;
+    *entries.add(slot) = MeshEntry { buffer: b,generation: (*stream).generation,offset: offset,count: mesh.length as u32,paint: paint };
+    return GpuMesh { owner: stream as usize,slot: slot,generation: (*stream).generation };
+}
+
+fn mesh_row(t: Transform,axis: V3,center: V3) -> MatrixRow {
+    return MatrixRow { x: dot(t.right,axis) as f32,y: dot(t.up,axis) as f32,
+        z: dot(t.axis,axis) as f32,w: dot(center,axis) as f32 };
+}
+
+fn mesh_projection(c: Camera,t: Transform) -> MeshMatrix {
+    let p = sub(t.origin,c.eye);
+    let w = mesh_row(t,c.forward,p);
+    let mut z = w;
+    z.w = (dot(p,c.forward)-c.near) as f32;
+    return MeshMatrix { x: mesh_row(t,scale(c.right,c.lens/c.cx),p),
+        y: mesh_row(t,scale(c.up,-c.lens/c.cy),p),z: z,w: w };
+}
+
+pub fn draw_mesh(s: Surface,m: GpuMesh,t: Transform) -> bool {
+    unsafe {
+        let stream = mesh_stream(s);
+        let e = mesh_lookup(stream,m);
+        if (e as usize) == 0 || !(*stream).active || (*stream).failed || (*stream).batches >= 8192 { return false; }
+        let mat = (*e).paint;
+        if mat.texture.w > 0 {
+            if ((*stream).source as usize) != 0 && ((*stream).source as usize) != (mat.texture.pixels as usize) { return false; }
+            (*stream).source = mat.texture.pixels;
+            (*stream).tw = mat.texture.w;
+            (*stream).th = mat.texture.h;
+        }
+        let mut pipe = (*stream).opaque;
+        if !mat.write_depth { pipe = (*stream).transparent; }
+        let i = (*stream).batches;
+        let mut address = (*e).buffer.handle;
+        if (*s.device).backend.id == 4 { address = (*e).buffer.memory; }
+        frame_matrix((*stream).mapped,i+1,mesh_projection((*stream).camera,t));
+        *((*stream).draws as *mut DrawRange).add(i) = DrawRange { pipe: pipe,buffer: address,
+            count: (*e).count,index_offset: (*e).offset };
+        (*stream).batches += 1;
+        return true;
+    }
+}
+
+fn mesh_wait(d: *mut Device) -> bool {
+    unsafe {
+        if (*d).backend.id == 3 { return vk_drain((*d).state as *mut VkState); }
+        return dx_drain((*d).state as *mut DxState);
+    }
+}
+
+fn mesh_drop(d: *mut Device,e: *mut MeshEntry) {
+    unsafe {
+        if (*d).backend.id == 3 { vk_mesh_drop((*d).state as *mut VkState,(*e).buffer); }
+        else { dx_mesh_drop((*d).state as *mut DxState,(*e).buffer); }
+        (*e).buffer.handle = 0;
+    }
+}
+
+pub fn release_mesh(s: Surface,m: GpuMesh) -> bool {
+    unsafe {
+        let stream = mesh_stream(s);
+        let e = mesh_lookup(stream,m);
+        if (e as usize) == 0 || (*stream).active || !mesh_wait(s.device) { return false; }
+        mesh_drop(s.device,e);
+        return true;
+    }
+}
+
+fn release_meshes(s: Surface) {
+    unsafe {
+        let stream = mesh_stream(s);
+        if (stream as usize) == 0 || (*stream).meshes == 0 { return; }
+        mesh_wait(s.device);
+        let entries = (*stream).meshes as *mut MeshEntry;
+        let mut i: usize = 0;
+        while i < 1024 {
+            if (*entries.add(i)).buffer.handle != 0 { mesh_drop(s.device,entries.add(i)); }
+            i += 1;
+        }
+        free_bytes(entries as *mut u8);
+        (*stream).meshes = 0;
+    }
+}

@@ -3,13 +3,14 @@ fn dx_open(dx: *mut DxState,s: Surface,window: usize,strict: bool) -> bool {
         (*dx).stream.w = s.w;
         (*dx).stream.h = s.h;
         (*dx).stream.pixels = s.pixels;
-        (*dx).stream.draws = allocate_bytes(8192*16);
+        (*dx).stream.draws = allocate_bytes(8192*32);
         let id = iid_IDXGIFactory2();
         let mut factory: usize = 0;
         if ((*dx).stream.draws as usize) == 0 || CreateDXGIFactory2(0,(&id as usize),(&factory as usize)) < 0 { return false; }
         let ready = dx_init(dx,factory,window,strict);
         dx_drop(factory);
-        if !ready || !dx_targets(dx) { return false; }
+        if !ready || !dx_commands(dx) || !dx_targets(dx) || !dx_rotate(dx)
+            || !dx_commands(dx) || !dx_targets(dx) { return false; }
         (*dx).root = dx_root((*dx).dev,false);
         (*dx).kernel = dx_root((*dx).dev,true);
         if (*dx).root == 0 || (*dx).kernel == 0 { return false; }

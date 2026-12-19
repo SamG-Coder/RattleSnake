@@ -3,7 +3,11 @@
 struct VkStages { vertex: VkPipelineShaderStageCreateInfo,fragment: VkPipelineShaderStageCreateInfo }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct VkInputs { position: VkVertexInputAttributeDescription,color: VkVertexInputAttributeDescription,uv: VkVertexInputAttributeDescription }
+struct VkInputs { position: VkVertexInputAttributeDescription,color: VkVertexInputAttributeDescription,uv: VkVertexInputAttributeDescription,
+    x: VkVertexInputAttributeDescription,y: VkVertexInputAttributeDescription,z: VkVertexInputAttributeDescription,w: VkVertexInputAttributeDescription }
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkStreams { vertices: VkVertexInputBindingDescription,rows: VkVertexInputBindingDescription }
 
 fn vk_area(t: VkTarget) -> VkRect2D {
     return VkRect2D { extent: VkExtent2D { width: t.w as u32,height: t.h as u32 } };
@@ -12,16 +16,21 @@ fn vk_area(t: VkTarget) -> VkRect2D {
 fn vk_pipeline(vk: *mut VkState,vs: usize,fs: usize,test: u32,write: u32,out_ptr: *mut usize) -> bool {
     unsafe {
         let stages = VkStages { vertex: vk_stage(vs,1),fragment: vk_stage(fs,16) };
-        let binding = VkVertexInputBindingDescription { stride: 32 };
+        let binding = VkStreams { vertices: VkVertexInputBindingDescription { stride: 32 },
+            rows: VkVertexInputBindingDescription { binding: 1,stride: 64,inputRate: 1 } };
         let inputs = VkInputs {
             position: VkVertexInputAttributeDescription { location: 0,format: 109,offset: 0 },
             color: VkVertexInputAttributeDescription { location: 1,format: 37,offset: 16 },
-            uv: VkVertexInputAttributeDescription { location: 2,format: 106,offset: 20 } };
-        let vi = VkPipelineVertexInputStateCreateInfo { sType: 19,vertexBindingDescriptionCount: 1,
-            pVertexBindingDescriptions: (&binding as usize),vertexAttributeDescriptionCount: 3,pVertexAttributeDescriptions: (&inputs as usize) };
+            uv: VkVertexInputAttributeDescription { location: 2,format: 106,offset: 20 },
+            x: VkVertexInputAttributeDescription { location: 3,binding: 1,format: 109,offset: 0 },
+            y: VkVertexInputAttributeDescription { location: 4,binding: 1,format: 109,offset: 16 },
+            z: VkVertexInputAttributeDescription { location: 5,binding: 1,format: 109,offset: 32 },
+            w: VkVertexInputAttributeDescription { location: 6,binding: 1,format: 109,offset: 48 } };
+        let vi = VkPipelineVertexInputStateCreateInfo { sType: 19,vertexBindingDescriptionCount: 2,
+            pVertexBindingDescriptions: (&binding as usize),vertexAttributeDescriptionCount: 7,pVertexAttributeDescriptions: (&inputs as usize) };
         let ia = VkPipelineInputAssemblyStateCreateInfo { sType: 20,topology: 3 };
-        let rect0 = vk_area((*vk).target);
-        let viewport = VkViewport { width: (*vk).target.w as f32,height: (*vk).target.h as f32,maxDepth: 1.0 };
+        let rect0 = vk_area((*vk).frame.target);
+        let viewport = VkViewport { width: (*vk).frame.target.w as f32,height: (*vk).frame.target.h as f32,maxDepth: 1.0 };
         let vp = VkPipelineViewportStateCreateInfo { sType: 22,viewportCount: 1,pViewports: (&viewport as usize),scissorCount: 1,pScissors: (&rect0 as usize) };
         let rs = VkPipelineRasterizationStateCreateInfo { sType: 23,lineWidth: 1.0 };
         let ms = VkPipelineMultisampleStateCreateInfo { sType: 24,rasterizationSamples: 1 };
@@ -31,7 +40,7 @@ fn vk_pipeline(vk: *mut VkState,vs: usize,fs: usize,test: u32,write: u32,out_ptr
         let cb = VkPipelineColorBlendStateCreateInfo { sType: 26,attachmentCount: 1,pAttachments: (&blend as usize) };
         let info = VkGraphicsPipelineCreateInfo { sType: 28,stageCount: 2,pStages: (&stages as usize),pVertexInputState: (&vi as usize),
             pInputAssemblyState: (&ia as usize),pViewportState: (&vp as usize),pRasterizationState: (&rs as usize),pMultisampleState: (&ms as usize),
-            pDepthStencilState: (&ds as usize),pColorBlendState: (&cb as usize),layout: (*vk).graphics.layout,renderPass: (*vk).pass };
+            pDepthStencilState: (&ds as usize),pColorBlendState: (&cb as usize),layout: (*vk).frame.graphics.layout,renderPass: (*vk).frame.pass };
         return vkCreateGraphicsPipelines((*vk).device,0,1,&info,0,out_ptr) == 0;
     }
 }
@@ -46,9 +55,11 @@ fn vk_free_pipes(dev: usize,a: usize,b: usize,c: usize) {
 
 fn vk_program(vk: *mut VkState,vertex_code: GpuCode,fragment_code: GpuCode) -> bool {
     unsafe {
-        if (*vk).stream.active || vertex_code.stage != 0 || fragment_code.stage != 4 { return false; }
+        if (*vk).stream.active || vertex_code.stage != 0 || fragment_code.stage != 4 || !vk_drain(vk) { return false; }
         let dev = (*vk).device;
-        let vs = vk_module(dev,vertex_code);
+        let mut vertex = mesh_vertex(vertex_code);
+        let vs = vk_module(dev,vertex);
+        release_gpu(&mut vertex);
         let fs = vk_module(dev,fragment_code);
         let mut a: usize = 0;
         let mut b: usize = 0;

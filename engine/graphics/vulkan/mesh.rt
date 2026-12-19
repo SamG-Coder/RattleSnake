@@ -1,0 +1,46 @@
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MeshCopy { src: usize,dst: usize,size: usize }
+unsafe extern "C" {
+    fn vkCmdCopyBuffer(cmd: usize,src: usize,dst: usize,n: u32,regions: *const MeshCopy);
+    fn vkCmdBindIndexBuffer(cmd: usize,buffer: usize,offset: usize,kind: u32);
+    fn vkCmdDrawIndexed(cmd: usize,count: u32,instances: u32,first: u32,base: i32,instance: u32);
+}
+
+fn vk_mesh_drop(vk: *mut VkState,b: MeshBuffer) {
+    unsafe {
+        let mut storage = VkStorage { handle: b.handle,memory: b.memory };
+        vk_drop_buffer((*vk).device,&mut storage);
+    }
+}
+
+fn vk_mesh_upload(vk: *mut VkState,data: *const u32,n: usize) -> MeshBuffer {
+    let none = MeshBuffer { handle: 0 };
+    unsafe {
+        if !vk_drain(vk) { return none; }
+        let dev = (*vk).device;
+        let cmd = (*vk).frame.cmd;
+        let mut staging = VkStorage { handle: 0 };
+        let mut dst = MeshBuffer { handle: 0 };
+        // TRANSFER_DST | INDEX_BUFFER | VERTEX_BUFFER, device-local memory.
+        let info = VkBufferCreateInfo { sType: 12,size: n,usage: 194 };
+        if vkCreateBuffer(dev,&info,0,&mut dst.handle) != 0 { return none; }
+        let mut req = VkMemoryRequirements { size: 0 };
+        vkGetBufferMemoryRequirements(dev,dst.handle,&mut req);
+        let mut ok = vk_memory(vk,req,1,&mut dst.memory)
+            && vkBindBufferMemory(dev,dst.handle,dst.memory,0) == 0
+            && vk_buffer(vk,&mut staging,n,1) && vk_record(cmd);
+        if ok {
+            let mut i: usize = 0;
+            while i < n/4 { *(staging.mapped as *mut u32).add(i) = *data.add(i); i += 1; }
+            let copy = MeshCopy { size: n };
+            vkCmdCopyBuffer(cmd,staging.handle,dst.handle,1,&copy);
+            let barrier = VkMemoryBarrier { sType: 46,srcAccessMask: 4096,dstAccessMask: 6 };
+            vkCmdPipelineBarrier(cmd,4096,4,0,1,(&barrier as usize),0,0,0,0);
+            ok = submit_target(vk,cmd) && vk_drain(vk);
+        }
+        vk_drop_buffer(dev,&mut staging);
+        if !ok { vk_mesh_drop(vk,dst); return none; }
+        return dst;
+    }
+}
